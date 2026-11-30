@@ -253,7 +253,7 @@ public class VpServiceImpl implements VpService {
                         new ByteArrayInputStream(certificate.decode())));
             }
             return chain;
-        } catch (CertificateException e) {
+        } catch (CertificateException _) {
             throw new IssuerNotAuthorizedException("The issuer certificate chain (x5c) cannot be read");
         }
     }

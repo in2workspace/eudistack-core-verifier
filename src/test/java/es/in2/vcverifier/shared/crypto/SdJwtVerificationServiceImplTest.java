@@ -537,7 +537,7 @@ class SdJwtVerificationServiceImplTest {
         service.verifyPresentation(presentation.compact(), presentation.audience(), presentation.nonce());
 
         verify(issuerTrustValidationPort).validate(
-                eq(List.of(presentation.certificate())), eq("learcredential.employee.sd.1"), eq(ISSUER_ORG_ID));
+                List.of(presentation.certificate()), "learcredential.employee.sd.1", ISSUER_ORG_ID);
     }
 
     @Test
@@ -546,9 +546,11 @@ class SdJwtVerificationServiceImplTest {
         X5cPresentation presentation = x5cPresentation();
         when(issuerTrustValidationPort.validate(any(), any(), any()))
                 .thenReturn(new IssuerTrust.NotTrusted("not in the issuers list"));
+        String compact = presentation.compact();
+        String audience = presentation.audience();
+        String nonce = presentation.nonce();
 
-        assertThrows(IssuerNotAuthorizedException.class,
-                () -> service.verifyPresentation(presentation.compact(), presentation.audience(), presentation.nonce()));
+        assertThrows(IssuerNotAuthorizedException.class, () -> service.verifyPresentation(compact, audience, nonce));
     }
 
     @Test
@@ -557,9 +559,11 @@ class SdJwtVerificationServiceImplTest {
         X5cPresentation presentation = x5cPresentation();
         when(issuerTrustValidationPort.validate(any(), any(), any()))
                 .thenReturn(new IssuerTrust.Unavailable("no answer"));
+        String compact = presentation.compact();
+        String audience = presentation.audience();
+        String nonce = presentation.nonce();
 
-        assertThrows(TrustListUnavailableException.class,
-                () -> service.verifyPresentation(presentation.compact(), presentation.audience(), presentation.nonce()));
+        assertThrows(TrustListUnavailableException.class, () -> service.verifyPresentation(compact, audience, nonce));
     }
 
     private record X5cPresentation(String compact, String audience, String nonce, X509Certificate certificate) {

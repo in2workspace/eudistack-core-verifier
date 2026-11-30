@@ -7,6 +7,8 @@ import es.in2.vcverifier.verifier.domain.model.IssuerTrust;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 final class DssIssuerReportTranslator {
@@ -53,42 +55,59 @@ final class DssIssuerReportTranslator {
                                                    String declaredIssuer, Instant now, Duration maxListAge) {
         String expectedServiceType = serviceTypeFor(credentialConfigurationId);
         String expectedIssuer = stripDidElsiPrefix(declaredIssuer);
-        String notWellSignedReason = null;
-        String unusableListReason = null;
-        for (JsonNode certificate : diagnosticData.path("Certificate")) {
-            for (JsonNode entity : certificate.path("TrustedEntity")) {
-                JsonNode list = listById(diagnosticData, text(entity.path("LoTE")));
-                if (list == null || !ISSUERS_LIST_TYPE.equals(text(list.path("Type")))) {
-                    continue;
-                }
-                String entityIdentifier = matchingTradeName(entity, expectedIssuer);
-                if (entityIdentifier == null || !hasService(entity, expectedServiceType)) {
-                    continue;
-                }
-                JsonNode parent = parentOf(diagnosticData, list);
-                String signatureReason = notWellSignedReason(list, parent);
-                if (signatureReason != null) {
-                    notWellSignedReason = signatureReason;
-                    continue;
-                }
-                String reason = unusableReason(list, parent, now, maxListAge);
-                if (reason != null) {
-                    unusableListReason = reason;
-                    continue;
-                }
-                return new IssuerTrust.Trusted(entityIdentifier, entityName(entity), expectedServiceType,
-                        text(list.path("Url")),
-                        text(list.path("Type")), list.path("SequenceNumber").isInt()
-                                ? list.path("SequenceNumber").asInt() : null);
+        IssuerTrust notWellSigned = null;
+        IssuerTrust unusableList = null;
+        for (JsonNode entity : trustedEntities(diagnosticData)) {
+            IssuerTrust trust = entityTrust(diagnosticData, entity, expectedIssuer, expectedServiceType, now,
+                    maxListAge);
+            if (trust instanceof IssuerTrust.Trusted) {
+                return trust;
+            }
+            if (trust instanceof IssuerTrust.NotTrusted) {
+                notWellSigned = trust;
+            } else if (trust instanceof IssuerTrust.Unavailable) {
+                unusableList = trust;
             }
         }
-        if (notWellSignedReason != null) {
-            return new IssuerTrust.NotTrusted(notWellSignedReason);
+        if (notWellSigned != null) {
+            return notWellSigned;
         }
-        return unusableListReason != null
-                ? new IssuerTrust.Unavailable(unusableListReason)
+        return unusableList != null
+                ? unusableList
                 : new IssuerTrust.NotTrusted("Issuer is not an entity of the issuers list with a service for "
                         + credentialConfigurationId);
+    }
+
+    private static List<JsonNode> trustedEntities(JsonNode diagnosticData) {
+        List<JsonNode> entities = new ArrayList<>();
+        for (JsonNode certificate : diagnosticData.path("Certificate")) {
+            certificate.path("TrustedEntity").forEach(entities::add);
+        }
+        return entities;
+    }
+
+    private static IssuerTrust entityTrust(JsonNode diagnosticData, JsonNode entity, String expectedIssuer,
+                                           String expectedServiceType, Instant now, Duration maxListAge) {
+        JsonNode list = listById(diagnosticData, text(entity.path("LoTE")));
+        if (list == null || !ISSUERS_LIST_TYPE.equals(text(list.path("Type")))) {
+            return null;
+        }
+        String entityIdentifier = matchingTradeName(entity, expectedIssuer);
+        if (entityIdentifier == null || !hasService(entity, expectedServiceType)) {
+            return null;
+        }
+        JsonNode parent = parentOf(diagnosticData, list);
+        String signatureReason = notWellSignedReason(list, parent);
+        if (signatureReason != null) {
+            return new IssuerTrust.NotTrusted(signatureReason);
+        }
+        String reason = unusableReason(list, parent, now, maxListAge);
+        if (reason != null) {
+            return new IssuerTrust.Unavailable(reason);
+        }
+        return new IssuerTrust.Trusted(entityIdentifier, entityName(entity), expectedServiceType,
+                text(list.path("Url")), text(list.path("Type")),
+                list.path("SequenceNumber").isInt() ? list.path("SequenceNumber").asInt() : null);
     }
 
     private static JsonNode parentOf(JsonNode diagnosticData, JsonNode list) {

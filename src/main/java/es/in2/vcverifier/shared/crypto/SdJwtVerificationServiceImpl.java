@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.security.PublicKey;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
@@ -91,7 +92,7 @@ public class SdJwtVerificationServiceImpl implements SdJwtVerificationService {
         }
     }
 
-    private static List<X509Certificate> x5cChain(SignedJWT issuerJwt) throws Exception {
+    private static List<X509Certificate> x5cChain(SignedJWT issuerJwt) throws CertificateException {
         List<com.nimbusds.jose.util.Base64> x5c = issuerJwt.getHeader().getX509CertChain();
         if (x5c == null || x5c.isEmpty()) {
             return List.of();
