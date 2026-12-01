@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Certificate login through CloudFront**: CloudFront sends `Client-Cert` and `Client-Cert-Chain` with `+`, `/` and `=` percent-encoded (`%2B`, `%2F`, `%3D`), so every certificate was refused as unreadable (`certificate_missing`). The Verifier now decodes those three escapes before reading the base64; the plain RFC 9440 form still works.
 - `userinfo` answers with the claims of the ID token, the token request splits its scope on any whitespace, and the wallet login timer starts when the person chooses the wallet.
 
+## [3.5.2] - 2026-12-01
+
+EUD-393 — Certificate login with a passport certificate.
+
+### Fixed
+
+- **A certificate with a passport number can log in**: a `serialNumber` of the form `PAS<country>-<number>` (ETSI EN 319 412-1 §5.1.3) was refused as `certificate_not_qualified`. It now works like an `IDC` one, and the clients with the `personal_administrative_number` scope receive the number. `PNO` and `TIN` are still refused.
+
 ## [3.4.3] - 2026-11-13
 
 EUD-363 — Login with Keycloak as broker.
