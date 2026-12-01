@@ -536,8 +536,9 @@ class CertificateLoginIT {
                     loginAndExchange(identityCard, "openid").path("sub").asText());
 
             // Assert
-            assertThat(subjects).containsOnly(PASSPORT_SUBJECT);
-            assertThat(PASSPORT_SUBJECT).doesNotContain(PASSPORT_HOLDER.number());
+            assertThat(subjects)
+                    .containsOnly(PASSPORT_SUBJECT)
+                    .noneMatch(subject -> subject.contains(PASSPORT_HOLDER.number()));
         }
 
         @Test
