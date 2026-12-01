@@ -11,7 +11,7 @@ plugins {
 }
 
 group = 'com.eudistack'
-version = '3.5.1'
+version = '3.6.0'
 
 java {
     toolchain {
@@ -29,14 +29,63 @@ configurations {
     }
 }
 
+// --- Audit starter (DT-002 AD-12) ---
+// The audit starter is private (GitHub Packages). Everything that imports com.eudistack.auditoria lives in
+// src/audit and its tests in src/auditTest, compiled only in the full mode. enableAudit turns on by itself with
+// GitHub Packages credentials and is forced with -PenableAudit=true|false (the explicit value wins). Forced on
+// without credentials, the build fails instead of falling back to the public mode, which runs on the no-op.
+def auditActor = System.getenv('GITHUB_ACTOR') ?: findProperty('gpr.user')
+def auditToken = System.getenv('GITHUB_TOKEN') ?: findProperty('gpr.token')
+def enableAudit = findProperty('enableAudit') != null
+        ? findProperty('enableAudit').toString().toBoolean()
+        : auditToken as boolean
+if (enableAudit && !auditToken) {
+    throw new GradleException('enableAudit=true but there are no GitHub Packages credentials to download the audit '
+            + 'starter: set GITHUB_ACTOR and GITHUB_TOKEN (or gpr.user and gpr.token) with read:packages, or build '
+            + 'the public mode with -PenableAudit=false')
+}
+logger.lifecycle("Audit starter: ${enableAudit ? 'full mode (src/audit included)' : 'public mode (no-op audit trail)'}")
+
+sourceSets {
+    audit {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+    auditTest {
+        compileClasspath += sourceSets.main.output + sourceSets.audit.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.audit.output + sourceSets.test.output
+    }
+}
+if (!enableAudit) {
+    // The public mode compiles src/main and src/test only. The source sets stay declared (empty) so that the
+    // audit tasks exist in both modes and can be excluded by name (-x auditTest).
+    [sourceSets.audit, sourceSets.auditTest].each { sourceSet ->
+        sourceSet.java.srcDirs = []
+        sourceSet.resources.srcDirs = []
+    }
+}
+
+configurations {
+    auditImplementation.extendsFrom implementation
+    auditRuntimeOnly.extendsFrom runtimeOnly
+    auditCompileOnly.extendsFrom compileOnly
+    auditAnnotationProcessor.extendsFrom annotationProcessor
+    auditTestImplementation.extendsFrom testImplementation, auditImplementation
+    auditTestRuntimeOnly.extendsFrom testRuntimeOnly, auditRuntimeOnly
+    auditTestCompileOnly.extendsFrom compileOnly
+    auditTestAnnotationProcessor.extendsFrom annotationProcessor
+}
+
 repositories {
     mavenCentral()
-    maven {
-        name = 'GitHubPackages'
-        url = uri('https://maven.pkg.github.com/in2workspace/eudistack-platform-audit-starter')
-        credentials {
-            username = System.getenv('GITHUB_ACTOR') ?: findProperty('gpr.user')
-            password = System.getenv('GITHUB_TOKEN') ?: findProperty('gpr.token')
+    if (enableAudit) {
+        maven {
+            name = 'GitHubPackages'
+            url = uri('https://maven.pkg.github.com/in2workspace/eudistack-platform-audit-starter')
+            credentials {
+                username = auditActor
+                password = auditToken
+            }
         }
     }
 }
@@ -67,7 +116,10 @@ dependencies {
     implementation 'io.micrometer:micrometer-tracing-bridge-otel'
     implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
     implementation 'org.springframework.boot:spring-boot-starter-aop'
-    implementation 'com.eudistack:auditoria-spring-boot-starter:0.1.0'
+    // Audit outbox (EUD-244). Full mode only, and only here (DT-002 AD-12)
+    if (enableAudit) {
+        auditImplementation 'com.eudistack:auditoria-spring-boot-starter:0.1.0'
+    }
     implementation 'io.micrometer:micrometer-registry-otlp'
     implementation 'io.opentelemetry.proto:opentelemetry-proto:1.5.0-alpha'
     implementation platform('io.grpc:grpc-bom:1.69.0')
@@ -111,7 +163,7 @@ dependencies {
 // --- Quality & CI ---
 
 cyclonedxBom {
-    includeConfigs = ['runtimeClasspath']
+    includeConfigs = enableAudit ? ['runtimeClasspath', 'auditRuntimeClasspath'] : ['runtimeClasspath']
     schemaVersion = '1.6'
     destination = project.file('build/reports/sbom')
     outputName = 'sbom'
@@ -128,6 +180,13 @@ sonar {
         property 'sonar.coverage.jacoco.xmlReportPaths', 'build/reports/jacoco/test/jacocoTestReport.xml'
         property 'sonar.coverage.exclusions',
                 "src/main/java/**/AuthorizationServerConfig.java"
+        // The full build measures src/audit too (DT-002 AD-12: coverage comes from the full build)
+        if (enableAudit) {
+            property 'sonar.sources', 'src/main/java,src/main/resources,src/audit/java'
+            property 'sonar.tests', 'src/test/java,src/test/resources,src/auditTest/java'
+            property 'sonar.java.binaries', "${layout.buildDirectory.get()}/classes/java/main,${layout.buildDirectory.get()}/classes/java/audit"
+            property 'sonar.java.test.binaries', "${layout.buildDirectory.get()}/classes/java/test,${layout.buildDirectory.get()}/classes/java/auditTest"
+        }
     }
 }
 
@@ -144,6 +203,17 @@ checkstyleTest {
     source = 'src/test/java'
 }
 
+// Only the full mode checks src/audit (in the public mode both source sets are empty)
+if (enableAudit) {
+    checkstyleAudit {
+        source = 'src/audit/java'
+    }
+
+    checkstyleAuditTest {
+        source = 'src/auditTest/java'
+    }
+}
+
 // --- Tasks ---
 
 tasks.named('compileJava') {
@@ -155,8 +225,41 @@ tasks.named('test') {
     finalizedBy(tasks.jacocoTestReport)
 }
 
+// Tests of src/auditTest, with the starter (full mode); NO-SOURCE in the public mode. Part of check.
+def auditTest = tasks.register('auditTest', Test) {
+    description = 'Runs the tests of src/auditTest (full mode, with the audit starter).'
+    group = 'verification'
+    testClassesDirs = sourceSets.auditTest.output.classesDirs
+    classpath = sourceSets.auditTest.runtimeClasspath
+    useJUnitPlatform()
+    shouldRunAfter(tasks.named('test'))
+    finalizedBy(tasks.jacocoTestReport)
+    // Builds that skip the tests (-x test: CodeQL, the Docker image) skip these too
+    onlyIf('the test task is not excluded') { !gradle.startParameter.excludedTaskNames.contains('test') }
+}
+tasks.named('check') {
+    dependsOn(auditTest)
+}
+
+// The full build puts the src/audit classes in BOOT-INF/classes and the starter in BOOT-INF/lib (classpath, not
+// from: from would leave them at the root of the JAR, where the application class loader does not look).
+if (enableAudit) {
+    tasks.named('bootJar') {
+        classpath += sourceSets.audit.runtimeClasspath
+    }
+    tasks.named('bootRun') {
+        classpath += sourceSets.audit.runtimeClasspath
+    }
+}
+
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
+    mustRunAfter(auditTest)
+    // Execution data of both test tasks when they ran; src/audit classes counted in the full mode
+    executionData.setFrom(fileTree(layout.buildDirectory.dir('jacoco')).include('test.exec', 'auditTest.exec'))
+    if (enableAudit) {
+        sourceSets(sourceSets.audit)
+    }
     reports {
         xml.required.set(true)
         csv.required.set(false)
