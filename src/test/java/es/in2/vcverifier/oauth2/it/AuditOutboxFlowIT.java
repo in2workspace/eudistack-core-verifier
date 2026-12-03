@@ -1,5 +1,7 @@
 package es.in2.vcverifier.oauth2.it;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.application.workflow.ClientCredentialsValidationWorkflow;
 import es.in2.vcverifier.oauth2.application.workflow.TokenGenerationWorkflow;
 import es.in2.vcverifier.oauth2.domain.exception.InvalidProofOfPossessionException;
@@ -17,8 +19,12 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -26,18 +32,26 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static es.in2.vcverifier.shared.domain.util.Constants.CLIENT_SETTING_TENANT;
 import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -52,7 +66,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *       {@code audit.event_type} (RQ-23) and a row of {@code public.audit_outbox}, in the tenant of the request
  *       and with the Verifier as actor, never the {@code client_id} the caller wrote;</li>
  *   <li>a request leaves one row of its type (R-3), and a stream of refusals of one client leaves only the few the
- *       limit allows: the endpoint needs no authentication, so it cannot fill the outbox.</li>
+ *       limit allows: the endpoint needs no authentication, so it cannot fill the outbox;</li>
+ *   <li>the actor of an accepted machine is that machine, with the data of its attestation, and a refused one leaves
+ *       none of it (EUD-299 AD-3).</li>
  * </ul>
  * The workflow that validates the attestation is mocked, as in {@code M2MRejectionIT}: what is under test is the
  * layer above it.
@@ -122,6 +138,7 @@ class AuditOutboxFlowIT {
 
     @Autowired MockMvc mockMvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper objectMapper;
     @Autowired StageSpans stageSpans;
 
     @MockitoBean ClientRegistryProvider clientRegistryProvider;
@@ -185,20 +202,129 @@ class AuditOutboxFlowIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.audit_outbox", Integer.class)).isZero();
     }
 
+    @Test
+    void acceptedMachine_isTheActorWithTheDataOfItsAttestation() throws Exception {
+        // Given
+        givenTheAttestationIsAccepted(attestation(TENANT));
+
+        // When
+        tokenRequestOf("did:key:z6MkAcceptedMachine").andExpect(status().isOk());
+
+        // Then
+        assertThat(rowsOf(SYSTEM_AUTHENTICATED)).isEqualTo(1);
+        assertThat(payload("result")).isEqualTo("Success");
+        assertThat(jdbc.queryForObject("SELECT tenant FROM public.audit_outbox", String.class)).isEqualTo(TENANT);
+        assertPayload("actor", """
+                {"kind":"System","id":"did:key:z6MkAcceptedMachine","name":"pedidos.example",
+                 "organization":"VATES-B12345678","attestation_id":"urn:uuid:1"}""");
+        assertPayload("details", """
+                {"client_id":"did:key:z6MkAcceptedMachine","attestation_type":"learcredential.machine.w3c.3"}""");
+    }
+
+    @Test
+    void acceptedPreRegisteredMachine_isTheActorWithTheDataOfItsAttestation() throws Exception {
+        // Given: a secret stands in for its private_key_jwt, as in M2MRejectionIT
+        givenTheAttestationIsAccepted(attestation(TENANT));
+        when(registeredClientRepository.findByClientId("registered-machine")).thenReturn(
+                RegisteredClient.withId("registered-machine")
+                        .clientId("registered-machine")
+                        .clientSecret("{noop}test-secret")
+                        .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                        .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                        .clientSettings(ClientSettings.builder().setting(CLIENT_SETTING_TENANT, TENANT).build())
+                        .build());
+
+        // When
+        mockMvc.perform(baseRequestOf("registered-machine").with(httpBasic("registered-machine", "test-secret")))
+                .andExpect(status().isOk());
+
+        // Then
+        assertThat(rowsOf(SYSTEM_AUTHENTICATED)).isEqualTo(1);
+        assertPayload("actor", """
+                {"kind":"System","id":"registered-machine","name":"pedidos.example",
+                 "organization":"VATES-B12345678","attestation_id":"urn:uuid:1"}""");
+        assertPayload("details", """
+                {"client_id":"registered-machine","attestation_type":"learcredential.machine.w3c.3"}""");
+    }
+
+    @Test
+    void acceptedMachineWithABlankDomain_getsItsTokenAndItsTraceWithoutAName() throws Exception {
+        // Given
+        givenTheAttestationIsAccepted(attestation(TENANT).replace("pedidos.example", " "));
+
+        // When
+        tokenRequestOf("did:key:z6MkMachineWithoutDomain").andExpect(status().isOk());
+
+        // Then
+        assertPayload("actor", """
+                {"kind":"System","id":"did:key:z6MkMachineWithoutDomain",
+                 "organization":"VATES-B12345678","attestation_id":"urn:uuid:1"}""");
+    }
+
+    @Test
+    void machineOfAnotherTenant_isDeniedWithNothingOfItsAttestation() throws Exception {
+        // Given: the attestation was read, but it does not authorize the tenant of the request
+        givenTheAttestationIsAccepted(attestation("another"));
+
+        // When
+        tokenRequestOf("did:key:z6MkMachineOfAnotherTenant").andExpect(status().isBadRequest());
+
+        // Then
+        assertThat(rowsOf(SYSTEM_AUTHENTICATED)).isEqualTo(1);
+        assertThat(payload("result")).isEqualTo("Denied");
+        assertPayload("actor", """
+                {"kind":"System","id":"verifier"}""");
+        assertPayload("details", """
+                {"client_id":"did:key:z6MkMachineOfAnotherTenant"}""");
+    }
+
+    private void givenTheAttestationIsAccepted(String attestation) throws Exception {
+        doReturn(objectMapper.readTree(attestation))
+                .when(clientCredentialsValidationWorkflow).validateClientCredentialsGrant(anyString(), anyString());
+        when(tokenGenerationWorkflow.extractCredentialType(any(JsonNode.class)))
+                .thenReturn("learcredential.machine.w3c.3");
+        when(tokenGenerationWorkflow.issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), eq(TENANT)))
+                .thenReturn(new TokenGenerationWorkflow.Result("fake-access-token", Instant.now(),
+                        Instant.now().plusSeconds(900), null, null, "openid", "did:key:subject", null));
+    }
+
+    private static String attestation(String powerDomain) {
+        return """
+                {"id":"urn:uuid:1","type":["VerifiableCredential","learcredential.machine.w3c.3"],
+                 "credentialSubject":{"mandate":{
+                   "mandatee":{"domain":"pedidos.example"},
+                   "mandator":{"organizationIdentifier":"VATES-B12345678"},
+                   "power":[{"type":"domain","domain":"%s","function":"Onboarding","action":["Execute"]}]}}}"""
+                .formatted(powerDomain);
+    }
+
+    private String payload(String field) {
+        return jdbc.queryForObject("SELECT payload->>? FROM public.audit_outbox", String.class, field);
+    }
+
+    /** The whole object, so that a field that should not be there fails too. */
+    private void assertPayload(String field, String expectedJson) throws Exception {
+        assertThat(objectMapper.readTree(payload(field))).isEqualTo(objectMapper.readTree(expectedJson));
+    }
+
     private int rowsOf(String eventType) {
         return jdbc.queryForObject("SELECT count(*) FROM public.audit_outbox WHERE event_type = ?",
                 Integer.class, eventType);
     }
 
     private ResultActions tokenRequestOf(String clientId) throws Exception {
-        return mockMvc.perform(post("/oidc/token")
+        return mockMvc.perform(baseRequestOf(clientId)
+                .param(OAuth2ParameterNames.CLIENT_ASSERTION_TYPE,
+                        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"));
+    }
+
+    private static MockHttpServletRequestBuilder baseRequestOf(String clientId) {
+        return post("/oidc/token")
                 .with(csrf())
                 .header(X_TENANT_HEADER, TENANT)
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .param(OAuth2ParameterNames.GRANT_TYPE, "client_credentials")
                 .param(OAuth2ParameterNames.CLIENT_ID, clientId)
-                .param(OAuth2ParameterNames.CLIENT_ASSERTION, ASSERTION)
-                .param(OAuth2ParameterNames.CLIENT_ASSERTION_TYPE,
-                        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"));
+                .param(OAuth2ParameterNames.CLIENT_ASSERTION, ASSERTION);
     }
 }

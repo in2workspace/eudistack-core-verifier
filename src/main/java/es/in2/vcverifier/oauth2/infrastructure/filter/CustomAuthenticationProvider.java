@@ -16,6 +16,7 @@ import es.in2.vcverifier.verifier.domain.model.audit.IamSessionAudit;
 import es.in2.vcverifier.verifier.domain.port.AuthenticationAuditPort;
 import es.in2.vcverifier.oauth2.application.workflow.TokenGenerationWorkflow;
 import es.in2.vcverifier.oauth2.domain.exception.TenantMismatchException;
+import es.in2.vcverifier.oauth2.domain.model.AuthenticatedSystem;
 import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.oauth2.domain.model.RefreshTokenDataCache;
 import es.in2.vcverifier.oauth2.domain.port.OAuth2M2MAuditPort;
@@ -357,7 +358,7 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
         RegisteredClient registeredClient = registeredClientRepository.findByClientId(clientId);
         if (registeredClient != null) {
             // A pre-registered machine is authenticated like a synthetic one, and the trail has to say so.
-            publishM2MAudit(clientId, tenantOf(registeredClient), AUDIT_OUTCOME_ACCEPT, null);
+            publishM2MAccepted(clientId, tenantOf(registeredClient), getJsonCredential(authentication));
             return registeredClient;
         }
         log.info("M2M client '{}' not pre-registered, building synthetic client from credential", clientId);
@@ -370,7 +371,7 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
         // the mandator's own real business identifier (e.g. a VAT-style code) checked elsewhere,
         // per the same pattern the Issuer itself uses for tenant-domain authorization checks.)
         if (powerDomains.isEmpty()) {
-            publishM2MAudit(clientId, null, AUDIT_OUTCOME_REJECT, AUDIT_REASON_TENANT_NOT_DERIVABLE);
+            publishM2MRejected(clientId, null, AUDIT_REASON_TENANT_NOT_DERIVABLE);
             throw new TenantMismatchException(
                     "Cannot determine credential tenant: missing mandate.power[].domain");
         }
@@ -380,13 +381,13 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
         // credential's self-declared tenant unconditionally.
         String requestTenant = resolveCurrentTenant();
         if (requestTenant == null) {
-            publishM2MAudit(clientId, String.join(",", powerDomains), AUDIT_OUTCOME_REJECT, AUDIT_REASON_REQUEST_TENANT_NOT_DERIVABLE);
+            publishM2MRejected(clientId, String.join(",", powerDomains), AUDIT_REASON_REQUEST_TENANT_NOT_DERIVABLE);
             throw new TenantMismatchException(
                     "Cannot determine request tenant: unable to resolve tenant from request context");
         }
         boolean tenantAuthorized = powerDomains.stream().anyMatch(domain -> domain.equalsIgnoreCase(requestTenant));
         if (!tenantAuthorized) {
-            publishM2MAudit(clientId, String.join(",", powerDomains), AUDIT_OUTCOME_REJECT, AUDIT_REASON_TENANT_MISMATCH);
+            publishM2MRejected(clientId, String.join(",", powerDomains), AUDIT_REASON_TENANT_MISMATCH);
             throw new TenantMismatchException(
                     "Credential power domains " + powerDomains + " do not authorize request tenant '" + requestTenant + "'");
 
@@ -403,7 +404,7 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
                 .clientSettings(ClientSettings.builder().setting(CLIENT_SETTING_TENANT, tenant).build())
                 .build();
 
-        publishM2MAudit(clientId, tenant, AUDIT_OUTCOME_ACCEPT, null);
+        publishM2MAccepted(clientId, tenant, credentialJson);
         return syntheticClient;
     }
 
@@ -426,15 +427,26 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
         }
     }
 
-    private void publishM2MAudit(String clientId, String tenant, String outcome, String reason) {
-        oAuth2M2MAuditPort.publish(OAuth2M2MAuditEvent.builder()
+    private void publishM2MAccepted(String clientId, String tenant, JsonNode credentialJson) {
+        AuthenticatedSystem system = AuthenticatedSystem.from(
+                clientId, credentialJson, tokenGenerationWorkflow.extractCredentialType(credentialJson));
+        oAuth2M2MAuditPort.publish(m2mAuditEvent(clientId, tenant, AUDIT_OUTCOME_ACCEPT)
+                .authenticatedSystem(system)
+                .build());
+    }
+
+    private void publishM2MRejected(String clientId, String tenant, String reason) {
+        oAuth2M2MAuditPort.publish(m2mAuditEvent(clientId, tenant, AUDIT_OUTCOME_REJECT).reason(reason).build());
+    }
+
+    private static OAuth2M2MAuditEvent.OAuth2M2MAuditEventBuilder m2mAuditEvent(
+            String clientId, String tenant, String outcome) {
+        return OAuth2M2MAuditEvent.builder()
                 .clientId(clientId)
                 .tenant(tenant)
                 .outcome(outcome)
-                .reason(reason)
                 .correlationId(UUID.randomUUID().toString())
-                .occurredAt(Instant.now())
-                .build());
+                .occurredAt(Instant.now());
     }
 
     /**
