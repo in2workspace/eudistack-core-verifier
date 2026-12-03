@@ -32,6 +32,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -55,6 +56,8 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -70,7 +73,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li>a request leaves one row of its type (R-3), and a stream of refusals of one client leaves only the few the
  *       limit allows: the endpoint needs no authentication, so it cannot fill the outbox;</li>
  *   <li>the actor of an accepted machine is that machine, with the data of its attestation, and a refused one leaves
- *       none of it (EUD-299 AD-3).</li>
+ *       none of it (EUD-299 AD-3);</li>
+ *   <li>a machine gets its token with its trace (EUD-299 AD-3).</li>
  * </ul>
  * The workflow that validates the attestation is mocked, as in {@code M2MRejectionIT}: what is under test is the
  * layer above it.
@@ -79,7 +83,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-@TestPropertySource(properties = {"auditoria.publisher.enabled=true", "auditoria.dispatcher.enabled=false"})
+@TestPropertySource(properties = {"auditoria.publisher.enabled=true", "auditoria.dispatcher.enabled=false",
+        // The class asks for more tokens than one address may in a minute.
+        "verifier.rate-limit.auth-per-minute=0"})
 class AuditOutboxFlowIT {
 
     private static final String TENANT = "dome";
@@ -227,18 +233,10 @@ class AuditOutboxFlowIT {
     void acceptedPreRegisteredMachine_isTheActorWithTheDataOfItsAttestation() throws Exception {
         // Given: a secret stands in for its private_key_jwt, as in M2MRejectionIT
         givenTheAttestationIsAccepted(attestation(TENANT));
-        when(registeredClientRepository.findByClientId("registered-machine")).thenReturn(
-                RegisteredClient.withId("registered-machine")
-                        .clientId("registered-machine")
-                        .clientSecret("{noop}test-secret")
-                        .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-                        .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
-                        .clientSettings(ClientSettings.builder().setting(CLIENT_SETTING_TENANT, TENANT).build())
-                        .build());
+        givenAPreRegisteredMachine();
 
         // When
-        mockMvc.perform(baseRequestOf("registered-machine").with(httpBasic("registered-machine", "test-secret")))
-                .andExpect(status().isOk());
+        preRegisteredTokenRequest().andExpect(status().isOk());
 
         // Then
         assertThat(rowsOf(SYSTEM_AUTHENTICATED)).isEqualTo(1);
@@ -280,12 +278,33 @@ class AuditOutboxFlowIT {
     }
 
     @Test
+    void acceptedMachineWhoseTraceCannotBeStored_getsNoToken() throws Exception {
+        // Given
+        givenTheAttestationIsAccepted(attestation(TENANT));
+
+        // When / Then
+        withTheOutboxDown(() -> thenServerErrorWithoutToken(tokenRequestOf("did:key:z6MkMachineWithoutTrace")));
+    }
+
+    @Test
+    void acceptedPreRegisteredMachineWhoseTraceCannotBeStored_getsNoToken() throws Exception {
+        // Given
+        givenTheAttestationIsAccepted(attestation(TENANT));
+        givenAPreRegisteredMachine();
+
+        // When / Then
+        withTheOutboxDown(() -> thenServerErrorWithoutToken(preRegisteredTokenRequest()));
+    }
+
+    @Test
     void machineOfAnotherTenant_isDeniedWithNothingOfItsAttestation() throws Exception {
         // Given: the attestation was read, but it does not authorize the tenant of the request
         givenTheAttestationIsAccepted(attestation("another"));
 
         // When
-        tokenRequestOf("did:key:z6MkMachineOfAnotherTenant").andExpect(status().isBadRequest());
+        tokenRequestOf("did:key:z6MkMachineOfAnotherTenant")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("invalid_client"));
 
         // Then
         assertThat(rowsOf(SYSTEM_AUTHENTICATED)).isEqualTo(1);
@@ -304,6 +323,37 @@ class AuditOutboxFlowIT {
         when(tokenGenerationWorkflow.issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), eq(TENANT)))
                 .thenReturn(new TokenGenerationWorkflow.Result("fake-access-token", Instant.now(),
                         Instant.now().plusSeconds(900), null, null, "openid", "did:key:subject", null));
+    }
+
+    private void givenAPreRegisteredMachine() {
+        when(registeredClientRepository.findByClientId("registered-machine")).thenReturn(
+                RegisteredClient.withId("registered-machine")
+                        .clientId("registered-machine")
+                        .clientSecret("{noop}test-secret")
+                        .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                        .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                        .clientSettings(ClientSettings.builder().setting(CLIENT_SETTING_TENANT, TENANT).build())
+                        .build());
+    }
+
+    private interface Request {
+        void run() throws Exception;
+    }
+
+    /** The outbox refuses every row while the request runs. */
+    private void withTheOutboxDown(Request request) throws Exception {
+        jdbc.execute("ALTER TABLE public.audit_outbox RENAME TO audit_outbox_down");
+        try {
+            request.run();
+        } finally {
+            jdbc.execute("ALTER TABLE public.audit_outbox_down RENAME TO audit_outbox");
+        }
+    }
+
+    /** The whole body, so that a token or anything of the event in it fails too. */
+    private static void thenServerErrorWithoutToken(ResultActions response) throws Exception {
+        response.andExpect(status().isBadRequest())
+                .andExpect(content().json("{\"error\":\"server_error\"}", JsonCompareMode.STRICT));
     }
 
     private static String attestation(String powerDomain) {
@@ -334,6 +384,11 @@ class AuditOutboxFlowIT {
         return mockMvc.perform(baseRequestOf(clientId)
                 .param(OAuth2ParameterNames.CLIENT_ASSERTION_TYPE,
                         "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"));
+    }
+
+    private ResultActions preRegisteredTokenRequest() throws Exception {
+        return mockMvc.perform(
+                baseRequestOf("registered-machine").with(httpBasic("registered-machine", "test-secret")));
     }
 
     private static MockHttpServletRequestBuilder baseRequestOf(String clientId) {
