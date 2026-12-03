@@ -6,7 +6,10 @@ import com.nimbusds.jose.Payload;
 import es.in2.vcverifier.shared.crypto.JWTServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -75,6 +78,72 @@ class AuthenticatedSystemTest {
         assertNull(system(credential("\"id\":\"urn:uuid:1\"", "\"domain\":\"a.example\"", mandator)).organization());
     }
 
+    @ParameterizedTest
+    @MethodSource("textsTheTraceCannotCarry")
+    void from_domainTheTraceCannotCarry_countsAsMissing(String domain) throws Exception {
+        assertEquals("Pedidos",
+                withMandatee("\"serviceName\":\"Pedidos\",\"domain\":" + quoted(domain)).name());
+        assertNull(withMandatee("\"domain\":" + quoted(domain)).name());
+    }
+
+    @ParameterizedTest
+    @MethodSource("textsTheTraceCannotCarry")
+    void from_anyOtherFieldTheTraceCannotCarry_isOmitted(String text) throws Exception {
+        AuthenticatedSystem system = AuthenticatedSystem.from(CLIENT_ID, objectMapper.readTree(credential(
+                "\"id\":" + quoted(text) + ",\"jti\":\"jti-1\"", "\"domain\":\"a.example\"",
+                "\"mandator\":{\"organizationIdentifier\":" + quoted(text) + "}")), text);
+
+        assertNull(system.organization());
+        assertEquals("jti-1", system.attestationId());
+        assertNull(system.attestationType());
+    }
+
+    @ParameterizedTest
+    @MethodSource("ordinaryTexts")
+    void from_ordinaryText_isKeptAsItIs(String domain) throws Exception {
+        assertEquals(domain, withMandatee("\"domain\":" + quoted(domain)).name());
+    }
+
+    static Stream<String> textsTheTraceCannotCarry() {
+        return Stream.of(
+                "eyJhbGciOiJub25lIn0.payload.signature",
+                "Bearer eyJhbGciOiJub25lIn0.payload.signature",
+                "a\u0000.example",
+                "a\n.example",
+                "a\u200B.example",
+                "a\u202E.example",
+                "a\u2028.example",
+                "a\uD800.example",
+                "\u00A0",
+                "\u2007\u202F",
+                "\u0301",
+                "...",
+                "a\u034F.example",
+                "\u115F",
+                "\u1160",
+                "a\u17B4.example",
+                "a\u180B.example",
+                "\u2800",
+                "\u3164",
+                "a\uFE0F.example",
+                "\uFFA0",
+                "a\uDB40\uDD00.example",
+                "a".repeat(257));
+    }
+
+    static Stream<String> ordinaryTexts() {
+        return Stream.of(
+                "https://pedidos.example/",
+                "Gestión de pedidos (Ñandú & Cía., S.L.) nº 7 €",
+                "Δοκιμή",
+                "Pedidos\u00A0S.L.",
+                "Cafe\u0301",
+                "東京",
+                "7",
+                "eyJ.example.com",
+                "a".repeat(256));
+    }
+
     @Test
     void from_withoutMandator_hasNoOrganization() throws Exception {
         assertNull(system("{\"credentialSubject\":{\"mandate\":{\"mandatee\":{\"domain\":\"a.example\"}}}}")
@@ -90,6 +159,15 @@ class AuthenticatedSystemTest {
     @ValueSource(strings = {"{\"jti\":\"jti-1\"}", "{\"id\":\" \",\"jti\":\"jti-1\"}", "{\"id\":7,\"jti\":\"jti-1\"}"})
     void from_withoutAUsableId_takesTheJti(String credential) throws Exception {
         assertEquals("jti-1", system(credential).attestationId());
+    }
+
+    /** The jti of VCDM 1.1 stays out of the vc object, so it does not get here (EUD-397 P2). */
+    @Test
+    void from_vcdm11CredentialWithJtiAndNoId_hasNoAttestationId() throws Exception {
+        AuthenticatedSystem system = fromPayload("{\"jti\":\"outer\",\"vc\":" + credential(
+                "\"type\":[\"VerifiableCredential\"]", "\"domain\":\"a.example\"", MANDATOR) + "}");
+
+        assertNull(system.attestationId());
     }
 
     @ParameterizedTest
@@ -117,6 +195,10 @@ class AuthenticatedSystemTest {
 
     private AuthenticatedSystem system(String credential) throws Exception {
         return AuthenticatedSystem.from(CLIENT_ID, objectMapper.readTree(credential), TYPE);
+    }
+
+    private String quoted(String text) throws Exception {
+        return objectMapper.writeValueAsString(text);
     }
 
     private static String credential(String head, String mandatee, String mandator) {

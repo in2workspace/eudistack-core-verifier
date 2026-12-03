@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (EUD-397, version 3.6.0)
 
-- **Audit event `SystemAuthenticated` identifies the system**: in a `Success`, the actor keeps the `client_id` as its id and now carries what the verified attestation says of the system: the name (`mandatee.domain`, otherwise `mandatee.serviceName`), the organization (`mandator.organizationIdentifier`) and the attestation id (`id`, otherwise `jti`). The details carry `attestation_type`. What the attestation does not have is left out, and `Denied` and `Failure` carry nothing of it. The catalogue does not change.
+- **Audit event `SystemAuthenticated` identifies the system**: in a `Success`, the actor keeps the `client_id` as its id and now carries what the verified attestation says of the system: the name (`mandatee.domain`, otherwise `mandatee.serviceName`), the organization (`mandator.organizationIdentifier`) and the attestation id (`id`, otherwise `jti`). The details carry `attestation_type`. What the attestation does not have is left out, and `Denied` and `Failure` carry nothing of it. A text the audit trail cannot hold (over 256 characters, with control or invisible characters, or shaped like a token) counts as missing, so it does not stop the token. The catalogue does not change.
 
 ### Added (EUD-244, version 3.5.0)
 

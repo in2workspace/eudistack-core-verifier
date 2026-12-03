@@ -12,6 +12,8 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -258,6 +260,22 @@ class AuditOutboxFlowIT {
         // Then
         assertPayload("actor", """
                 {"kind":"System","id":"did:key:z6MkMachineWithoutDomain",
+                 "organization":"VATES-B12345678","attestation_id":"urn:uuid:1"}""");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"eyJhbGciOiJub25lIn0.payload.signature", "pedidos\\u0000.example"})
+    void acceptedMachineWithADomainTheTraceCannotCarry_getsItsTokenAndItsTraceWithoutAName(String domain)
+            throws Exception {
+        // Given: the starter refuses a JWT-shaped text and PostgreSQL a NUL in jsonb
+        givenTheAttestationIsAccepted(attestation(TENANT).replace("pedidos.example", domain));
+
+        // When
+        tokenRequestOf("did:key:z6MkMachineWithAnOddDomain").andExpect(status().isOk());
+
+        // Then
+        assertPayload("actor", """
+                {"kind":"System","id":"did:key:z6MkMachineWithAnOddDomain",
                  "organization":"VATES-B12345678","attestation_id":"urn:uuid:1"}""");
     }
 
