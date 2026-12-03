@@ -30,7 +30,7 @@ class RateLimitFilterTest {
 
     @BeforeEach
     void setUp() {
-        rateLimitFilter = new RateLimitFilter(30);
+        rateLimitFilter = new RateLimitFilter(30, 120);
     }
 
     @Test
@@ -91,6 +91,38 @@ class RateLimitFilterTest {
         rateLimitFilter.doFilter(request, response, chain);
 
         verify(response).setStatus(429);
+    }
+
+    @Test
+    void doFilter_customGeneralLimit_shouldReturn429AfterConfiguredValue()
+            throws IOException, ServletException {
+        RateLimitFilter customFilter = new RateLimitFilter(30, 10);
+        when(request.getRemoteAddr()).thenReturn("10.0.0.13");
+        when(request.getRequestURI()).thenReturn("/oidc/jwks");
+
+        for (int i = 0; i < 10; i++) {
+            customFilter.doFilter(request, response, chain);
+        }
+        reset(response);
+
+        customFilter.doFilter(request, response, chain);
+
+        verify(response).setStatus(429);
+        verify(response).setHeader("Retry-After", "60");
+    }
+
+    @Test
+    void doFilter_generalLimitDisabled_shouldPassThrough() throws IOException, ServletException {
+        RateLimitFilter disabledGeneral = new RateLimitFilter(30, 0);
+        when(request.getRemoteAddr()).thenReturn("10.0.0.14");
+        when(request.getRequestURI()).thenReturn("/oidc/jwks");
+
+        for (int i = 0; i < 200; i++) {
+            disabledGeneral.doFilter(request, response, chain);
+        }
+
+        verify(response, never()).setStatus(429);
+        verify(chain, times(200)).doFilter(request, response);
     }
 
     @Test
