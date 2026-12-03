@@ -6,6 +6,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -17,7 +18,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * SEC-S4: Per-IP rate limiting filter.
- * Applies to all requests. Auth-sensitive endpoints have stricter limits.
+ * Applies to all requests. Auth-sensitive endpoints have a stricter limit.
+ * <p>The auth limit defaults to 30 per minute. A value of zero or less disables it.
+ * Override with {@code verifier.rate-limit.auth-per-minute}
+ * ({@code VERIFIER_RATE_LIMIT_AUTH_PER_MINUTE}). The general limit stays at 120.
  */
 @Slf4j
 @Component
@@ -25,7 +29,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class RateLimitFilter implements Filter {
 
     private static final int GENERAL_LIMIT_PER_MINUTE = 120;
-    private static final int AUTH_LIMIT_PER_MINUTE = 30;
+
+    private final int authLimitPerMinute;
+
+    public RateLimitFilter(
+            @Value("${verifier.rate-limit.auth-per-minute:30}") int authLimitPerMinute) {
+        this.authLimitPerMinute = authLimitPerMinute;
+    }
 
     private final Cache<String, AtomicInteger> generalBuckets = CacheBuilder.newBuilder()
             .expireAfterWrite(1, TimeUnit.MINUTES)
@@ -52,7 +62,7 @@ public class RateLimitFilter implements Filter {
 
         // Stricter limit for auth-sensitive endpoints
         if (isAuthEndpoint(path)) {
-            if (isRateLimited(clientIp, authBuckets, AUTH_LIMIT_PER_MINUTE)) {
+            if (isRateLimited(clientIp, authBuckets, authLimitPerMinute)) {
                 log.warn("Rate limit exceeded for auth endpoint: ip={}, path={}", clientIp, path);
                 httpResponse.setStatus(429);
                 httpResponse.setHeader("Retry-After", "60");
@@ -79,6 +89,9 @@ public class RateLimitFilter implements Filter {
     }
 
     private boolean isRateLimited(String clientIp, Cache<String, AtomicInteger> buckets, int limit) {
+        if (limit <= 0) {
+            return false;
+        }
         try {
             AtomicInteger counter = buckets.get(clientIp, () -> new AtomicInteger(0));
             return counter.incrementAndGet() > limit;
