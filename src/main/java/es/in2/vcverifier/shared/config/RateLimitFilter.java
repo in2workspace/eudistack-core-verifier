@@ -19,22 +19,26 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * SEC-S4: Per-IP rate limiting filter.
  * Applies to all requests. Auth-sensitive endpoints have a stricter limit.
- * <p>The auth limit defaults to 30 per minute. A value of zero or less disables it.
+ * <p>Both limits default to the production-safe values (auth 30, general 120).
+ * A value of zero or less disables that bucket.
  * Override with {@code verifier.rate-limit.auth-per-minute}
- * ({@code VERIFIER_RATE_LIMIT_AUTH_PER_MINUTE}). The general limit stays at 120.
+ * ({@code VERIFIER_RATE_LIMIT_AUTH_PER_MINUTE}) and
+ * {@code verifier.rate-limit.general-per-minute}
+ * ({@code VERIFIER_RATE_LIMIT_GENERAL_PER_MINUTE}).
  */
 @Slf4j
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class RateLimitFilter implements Filter {
 
-    private static final int GENERAL_LIMIT_PER_MINUTE = 120;
-
     private final int authLimitPerMinute;
+    private final int generalLimitPerMinute;
 
     public RateLimitFilter(
-            @Value("${verifier.rate-limit.auth-per-minute:30}") int authLimitPerMinute) {
+            @Value("${verifier.rate-limit.auth-per-minute:30}") int authLimitPerMinute,
+            @Value("${verifier.rate-limit.general-per-minute:120}") int generalLimitPerMinute) {
         this.authLimitPerMinute = authLimitPerMinute;
+        this.generalLimitPerMinute = generalLimitPerMinute;
     }
 
     private final Cache<String, AtomicInteger> generalBuckets = CacheBuilder.newBuilder()
@@ -71,7 +75,7 @@ public class RateLimitFilter implements Filter {
         }
 
         // General limit for all endpoints
-        if (isRateLimited(clientIp, generalBuckets, GENERAL_LIMIT_PER_MINUTE)) {
+        if (isRateLimited(clientIp, generalBuckets, generalLimitPerMinute)) {
             log.warn("Rate limit exceeded: ip={}, path={}", clientIp, path);
             httpResponse.setStatus(429);
             httpResponse.setHeader("Retry-After", "60");
