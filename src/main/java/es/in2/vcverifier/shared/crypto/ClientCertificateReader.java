@@ -33,7 +33,7 @@ public class ClientCertificateReader {
     public static final int MAX_CHAIN_LENGTH = 4;
     private static final int RFC822_NAME = 1;
     private static final String SPAIN = "ES";
-    private static final Pattern SEMANTIC_IDENTIFIER = Pattern.compile("^IDC([A-Z]{2})-(.+)$");
+    private static final Pattern SEMANTIC_IDENTIFIER = Pattern.compile("^(?:IDC|PAS)([A-Z]{2})-(.+)$");
     private static final Pattern PERCENT_ENCODED_BASE64 = Pattern.compile("%(2B|2F|3D)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DNI_OR_NIE = Pattern.compile("^([XYZ]\\d{7}|\\d{8})([A-Z])$");
     private static final String NIE_PREFIXES = "XYZ";

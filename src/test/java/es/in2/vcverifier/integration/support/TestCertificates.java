@@ -60,6 +60,11 @@ public final class TestCertificates {
         return issue(subject(person).build(), person.email(), qscd, notAfter);
     }
 
+    public static X509Certificate passportHolder(Person person, boolean qscd) {
+        X500Name subject = subject(person, "PASES-" + person.number()).build();
+        return issue(subject, person.email(), qscd, Instant.now().plus(365, ChronoUnit.DAYS));
+    }
+
     public static X509Certificate representative(Person person, String organizationIdentifier) {
         X500Name subject = subject(person)
                 .addRDN(ORGANIZATION_IDENTIFIER, organizationIdentifier)
@@ -92,9 +97,13 @@ public final class TestCertificates {
     }
 
     private static X500NameBuilder subject(Person person) {
+        return subject(person, "IDCES-" + person.number());
+    }
+
+    private static X500NameBuilder subject(Person person, String serialNumber) {
         return new X500NameBuilder(BCStyle.INSTANCE)
                 .addRDN(BCStyle.C, "ES")
-                .addRDN(BCStyle.SERIALNUMBER, "IDCES-" + person.number())
+                .addRDN(BCStyle.SERIALNUMBER, serialNumber)
                 .addRDN(BCStyle.GIVENNAME, person.givenName())
                 .addRDN(BCStyle.SURNAME, person.surname())
                 .addRDN(BCStyle.CN, person.commonName());

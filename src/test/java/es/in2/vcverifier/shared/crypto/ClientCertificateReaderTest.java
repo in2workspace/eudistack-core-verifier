@@ -11,6 +11,8 @@ import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -64,7 +66,8 @@ class ClientCertificateReaderTest {
 
     @ParameterizedTest
     @CsvSource({"IDCPT-123456789, PT, 123456789", "12345678Z, ES, 12345678Z", "X1234567L, ES, X1234567L",
-            "Y1234567X, ES, Y1234567X", "00000000T, ES, 00000000T"})
+            "Y1234567X, ES, Y1234567X", "00000000T, ES, 00000000T", "PASES-AAA123456, ES, AAA123456",
+            "PASES-AB-123456, ES, AB-123456"})
     void read_numberWithOrWithoutTheSemanticPrefix_givesItsCountryAndNumber(
             String serialNumber, String country, String number) throws Exception {
         CertificateIdentity identity = reader.read(personCertificate(serialNumber, null)).identity();
@@ -74,7 +77,8 @@ class ClientCertificateReaderTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"VATES-A15456585", "1234", "idces-12345678Z", "12345678A", "X1234567A"})
+    @CsvSource({"VATES-A15456585", "1234", "idces-12345678Z", "12345678A", "X1234567A", "PNOES-12345678Z",
+            "TINES-12345678Z", "pases-AAA123456", "PAS-AAA123456", "PASES-", "PASESAAA123456", "AAA123456"})
     void read_unrecognisedNumber_givesNoNumber(String serialNumber) throws Exception {
         CertificateIdentity identity = reader.read(personCertificate(serialNumber, null)).identity();
 
@@ -222,6 +226,24 @@ class ClientCertificateReaderTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> reader.readChain(" ", NO_CHAIN))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Nested
+    @DisplayName("Passport identifiers")
+    class PassportIdentifiers {
+
+        @Test
+        void read_passportIdentifierFromForeignIssuer_givesThePassportCountryAndNumber() throws Exception {
+            // Arrange
+            X509Certificate certificate = personCertificate("PASFR-12AB34567", null, FOREIGN_ISSUER);
+
+            // Act
+            CertificateIdentity identity = reader.read(certificate).identity();
+
+            // Assert
+            assertThat(identity.country()).isEqualTo("FR");
+            assertThat(identity.personalAdministrativeNumber()).isEqualTo("12AB34567");
+        }
     }
 
     private static X509Certificate personCertificate(String serialNumber, String email) throws Exception {
