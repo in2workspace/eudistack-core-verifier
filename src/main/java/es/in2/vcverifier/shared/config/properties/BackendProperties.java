@@ -22,7 +22,6 @@ public record BackendProperties(
         TokenExpiration tokenExpiration,
         Long loginTimeoutSeconds,
         Boolean fapiNonceRequired,
-        X5cChainValidation x5cChainValidation,
         Sso sso,
         Long loginSelectionTimeoutSeconds,
         @PositiveOrZero @Max(3600) Long loginExpiryMarginSeconds
@@ -52,15 +51,6 @@ public record BackendProperties(
     ) {}
 
     /**
-     * Secure-by-default: x5c chain validation is always active.
-     * Set bypass=true only as an operational escape hatch to restore legacy leaf-only behaviour.
-     * Set aiaChasing.enabled=false to disable network fetching of intermediate CA certs.
-     */
-    public record X5cChainValidation(Boolean bypass, AiaChasing aiaChasing) {}
-
-    public record AiaChasing(Boolean enabled) {}
-
-    /**
      * EUD-149 production-readiness: clave AES-256 (base64, 32 bytes) para cifrar el snapshot de
      * credencial persistido en {@code sso_session.credential_snapshot}. Vacío/ausente en dev
      * genera una clave efímera por proceso (ver {@code AesGcmSsoCredentialCipherAdapter}).
@@ -74,7 +64,6 @@ public record BackendProperties(
      */
     public record LocalFiles(
             String clientsPath,
-            String trustedIssuersPath,
             String schemasDir,
             String ssoConfigPath
     ) {}
