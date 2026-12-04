@@ -51,6 +51,7 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.authentication.JwtClientAssertionAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.JwtClientAssertionDecoderFactory;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
@@ -134,17 +135,15 @@ public class AuthorizationServerConfig {
                         tokenEndpoint
                                 .accessTokenRequestConverter(new CustomTokenRequestConverter(clientCredentialsValidationWorkflow, cacheStoreForAuthorizationCodeData, refreshTokenDataCacheCacheStore, oAuth2M2MAuditPort))
                                 .authenticationProvider(new CustomAuthenticationProvider(registeredClientRepository,backendConfig,objectMapper, refreshTokenDataCacheCacheStore, oAuth2AuthorizationService, tokenGenerationWorkflow, schemaProfileRegistry, oAuth2M2MAuditPort, authenticationAuditPort, auditTrailPort))
-                                // Refresh tokens are also registered in OAuth2AuthorizationService (needed
-                                // for RP-Initiated Logout's id_token_hint lookup — see getOAuth2RefreshToken),
-                                // which means Spring's own built-in OAuth2RefreshTokenAuthenticationProvider
-                                // would ALSO find and happily process a refresh_token grant for it — using
-                                // generic token issuance with none of our VC-derived claims, tenant scoping,
-                                // or one-time-use rotation check. Provider list order is append-only via this
-                                // DSL (CustomAuthenticationProvider, which already handles this token type
-                                // correctly, is appended AFTER Spring's default), so the built-in one would
-                                // win the race. Remove it so ours is the only one that ever runs.
+                                // Our provider is the only one that handles refresh_token and client_credentials: it
+                                // carries the VC-derived claims, the tenant scoping, the rotation of the refresh tokens
+                                // (also registered in OAuth2AuthorizationService, for RP-Initiated Logout's id_token_hint
+                                // lookup — see getOAuth2RefreshToken) and the audit trail (EUD-299 AD-3). It runs before
+                                // Spring's, which are not needed as a second option.
                                 .authenticationProviders(providers ->
-                                        providers.removeIf(OAuth2RefreshTokenAuthenticationProvider.class::isInstance))
+                                        providers.removeIf(provider ->
+                                                provider instanceof OAuth2RefreshTokenAuthenticationProvider
+                                                        || provider instanceof OAuth2ClientCredentialsAuthenticationProvider))
                 )
                 // Override the client_assertion aud validation: the request-derived issuer includes the
                 // /verifier context-path, but legacy clients sign the assertion with the clean public URL.

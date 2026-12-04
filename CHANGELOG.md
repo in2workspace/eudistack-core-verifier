@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
+### Changed (EUD-397, version 3.5.3)
+
+- **Audit event `SystemAuthenticated` identifies the system**: in a `Success`, the actor keeps the `client_id` as its id and now carries what the verified attestation says of the system: the name (`mandatee.domain`, otherwise `mandatee.serviceName`), the organization (`mandator.organizationIdentifier`) and the attestation id (`id`, otherwise `jti`). The details carry `attestation_type`. What the attestation does not have is left out, and `Denied` and `Failure` carry nothing of it. A text the audit trail cannot hold (over 256 characters, with control or invisible characters, or shaped like a token) counts as missing, so it does not stop the token. The catalogue does not change.
+- **The Verifier's own provider is the only one that handles `client_credentials`**: a refused machine gets `invalid_client`, and an internal failure `server_error`.
+
 ### Added (EUD-244, version 3.5.0)
 
 - **EUD-244 — Audit events (catalogue 2.2.0)**: `SystemAuthenticated` for the client-credentials grant of machine clients and `ExternalSystemAccess` for the calls to the client registry and the trusted list, handed through the `AuditTrailPort` to the transactional audit outbox of `auditoria-spring-boot-starter` when `auditoria.publisher.enabled=true`. Both switches (`auditoria.publisher.enabled`, `auditoria.dispatcher.enabled`) are off by default and the Verifier behaves as before.

@@ -3,12 +3,14 @@ package es.in2.vcverifier.shared.infrastructure.audit;
 import com.eudistack.auditoria.application.AuditPublisher;
 import com.eudistack.auditoria.context.AuditContexts;
 import com.eudistack.auditoria.context.ThreadLocalAuditContextAccessor;
+import com.eudistack.auditoria.domain.ActorKind;
 import com.eudistack.auditoria.domain.AuditActor;
 import com.eudistack.auditoria.domain.AuditContext;
 import com.eudistack.auditoria.domain.AuditDraft;
 import com.eudistack.auditoria.domain.AuditResult;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEventType;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -144,5 +147,45 @@ class StarterAuditTrailAdapterTest {
 
         // Assert
         assertEquals("result", result);
+    }
+
+    @Test
+    void asSystem_fullActor_stagesInThatTenantWithThatActorAndClosesTheContext() {
+        // Arrange
+        AuditEntry entry = AuditEntry.success(AuditEventType.SYSTEM_AUTHENTICATED, "system-client:c1", Map.of());
+        AtomicReference<AuditContext> stagedUnder = new AtomicReference<>();
+        doAnswer(_ -> {
+            stagedUnder.set(new ThreadLocalAuditContextAccessor().current().orElse(null));
+            return null;
+        }).when(publisher).stage(any());
+
+        // Act
+        String result = adapter.asSystem("dome", new SystemActor("c1", "a.example", "VATES-1", "urn:uuid:1"), () -> {
+            adapter.stageInNewTransaction(entry);
+            return "result";
+        });
+
+        // Assert
+        assertEquals("result", result);
+        assertEquals("dome", stagedUnder.get().tenant());
+        assertNull(stagedUnder.get().organization());
+        assertEquals(new AuditActor(ActorKind.SYSTEM, "c1", "a.example", null, "VATES-1", "urn:uuid:1"),
+                stagedUnder.get().actor());
+        assertTrue(new ThreadLocalAuditContextAccessor().current().isEmpty());
+    }
+
+    @Test
+    void asSystem_actorWithOnlyItsId_leavesTheRestOut() {
+        // Arrange
+        AtomicReference<AuditActor> actor = new AtomicReference<>();
+
+        // Act
+        adapter.asSystem("dome", new SystemActor("c1", null, null, null), () -> {
+            actor.set(new ThreadLocalAuditContextAccessor().current().orElseThrow().actor());
+            return null;
+        });
+
+        // Assert
+        assertEquals(AuditActor.system("c1"), actor.get());
     }
 }
