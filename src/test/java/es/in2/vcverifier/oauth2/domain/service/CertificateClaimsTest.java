@@ -8,6 +8,8 @@ import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -22,6 +24,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -63,7 +66,7 @@ class CertificateClaimsTest {
     @MethodSource("certificatesOfEachProvider")
     void forScopes_profile_neverPutsTheNumberInTheName(String provider, X500Name subject, String name, String number)
             throws Exception {
-        CertificateIdentity identity = new ClientCertificateReader().read(certificate(subject)).identity();
+        CertificateIdentity identity = identityOf(subject);
 
         assertThat(CertificateClaims.forScopes(identity, Set.of("openid", "profile")))
                 .containsEntry("name", name)
@@ -91,6 +94,65 @@ class CertificateClaimsTest {
         assertThat(CertificateClaims.forScopes(withoutEmail, Set.of("profile", "email")))
                 .doesNotContainKey("email")
                 .containsKey("given_name");
+    }
+
+    @Nested
+    @DisplayName("Passport certificates")
+    class PassportCertificates {
+
+        private static final String NUMBER = "AAA123456";
+        private static final String SERIAL_NUMBER = "PASES-" + NUMBER;
+
+        @Test
+        void forScopes_passportCertificateWithTheNumberScope_givesTheNumberWithoutThePrefix() throws Exception {
+            // Arrange
+            CertificateIdentity identity = identityOf(subject(SERIAL_NUMBER, "JOSE ANTONIO", "GARCIA FERNANDEZ",
+                    "GARCIA FERNANDEZ JOSE ANTONIO"));
+
+            // Act
+            Map<String, Object> claims = CertificateClaims.forScopes(identity,
+                    Set.of("openid", "personal_administrative_number"));
+
+            // Assert
+            assertThat(claims).containsOnly(entry("personal_administrative_number", NUMBER));
+        }
+
+        @Test
+        void forScopes_passportCertificateWithoutTheNumberScope_leavesTheNumberOut() throws Exception {
+            // Arrange
+            CertificateIdentity identity = identityOf(subject(SERIAL_NUMBER, "JOSE ANTONIO", "GARCIA FERNANDEZ",
+                    "GARCIA FERNANDEZ JOSE ANTONIO - " + NUMBER));
+
+            // Act
+            Map<String, Object> claims = CertificateClaims.forScopes(identity, Set.of("openid", "profile", "email"));
+
+            // Assert
+            assertThat(claims)
+                    .containsKey("given_name")
+                    .doesNotContainKey("personal_administrative_number")
+                    .allSatisfy((claim, value) -> assertThat(value.toString()).doesNotContain(NUMBER));
+        }
+
+        @Test
+        void forScopes_passportCommonNameRepeatingTheNumber_leavesItOutOfTheName() throws Exception {
+            // Arrange
+            X500Name withoutGivenName = new X500NameBuilder(BCStyle.INSTANCE)
+                    .addRDN(BCStyle.SERIALNUMBER, SERIAL_NUMBER)
+                    .addRDN(BCStyle.SURNAME, "GARCIA FERNANDEZ")
+                    .addRDN(BCStyle.CN, "GARCIA FERNANDEZ JOSE ANTONIO - " + NUMBER)
+                    .build();
+            CertificateIdentity identity = identityOf(withoutGivenName);
+
+            // Act
+            Map<String, Object> claims = CertificateClaims.forScopes(identity, Set.of("profile"));
+
+            // Assert
+            assertThat(claims).containsEntry("name", "GARCIA FERNANDEZ JOSE ANTONIO");
+        }
+    }
+
+    private static CertificateIdentity identityOf(X500Name subject) throws Exception {
+        return new ClientCertificateReader().read(certificate(subject)).identity();
     }
 
     private static Stream<Arguments> certificatesOfEachProvider() {

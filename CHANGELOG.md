@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A login that expires on the method selection can still return the user to the application**: pending logins are now kept for the longest login expiry plus a margin (20 minutes with the default settings, 10 before), so `/api/login/abort` still returns the application's address with `access_denied`, `login_timeout`, the `state` and the `iss` after the login expired. Past the margin it still answers 404. An expired login still cannot be completed: every login path checks the login's own expiry, not the cache's.
 - **New setting `verifier.backend.login-expiry-margin-seconds`** (`VERIFIER_OAUTH2_LOGIN_EXPIRY_MARGIN_SECONDS`, 600 s by default, global): the margin above. A negative value, or one above 3600 s, is rejected at startup.
 
+### Fixed (EUD-393, version 3.5.3)
+
+- **A certificate with a passport number can log in**: a `serialNumber` of the form `PAS<country>-<number>` (ETSI EN 319 412-1 §5.1.3) was refused as `certificate_not_qualified`. It now works like an `IDC` one, and the clients with the `personal_administrative_number` scope receive the number. `PNO` and `TIN` are still refused.
+
 ### Added
 
 - **EUD-313 — login with a qualified certificate**: each client declares its `loginMethods` (`wallet`, `x509`) and the tenant enables `x509` in `verifier.certificate-login.tenants`. `POST /api/login/certificate` reads the certificate from `Client-Cert` and `Client-Cert-Chain` (RFC 9440, as the CloudFront mTLS distribution forwards them), takes the tenant from `X-Tenant`, validates the certificate with the trust validation service (DSS) and completes the login. The `sub` is an HMAC of tenant, country and identification number.

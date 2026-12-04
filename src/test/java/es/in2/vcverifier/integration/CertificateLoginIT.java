@@ -15,6 +15,8 @@ import es.in2.vcverifier.verifier.domain.service.TenantConfigPort;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +26,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -534,6 +537,76 @@ class CertificateLoginIT {
             executor.shutdownNow();
         }
         assertThat(status(post("/api/login/wallet").param("state", login.state()).with(host(HOST)))).isEqualTo(404);
+    }
+
+    @Nested
+    @DisplayName("Passport certificate")
+    @Import(Clients.class)
+    class PassportCertificate {
+
+        private static final Person PASSPORT_HOLDER =
+                new Person("AAA123456", "JOSE ANTONIO", "GARCIA FERNANDEZ", "jgarcia@example.com");
+        private static final String PASSPORT_SUBJECT = "EAbBL6WH2FvD3Nwy4QgLehiS_2vcZxZdSTyoXsoTRH0";
+
+        @Test
+        void login_passportCertificate_releasesTheNumberWithoutThePrefixOnlyWithItsScope() throws Exception {
+            // Arrange
+            X509Certificate certificate = DSS.answer(
+                    TestCertificates.passportHolder(PASSPORT_HOLDER, false), DssStub.QC);
+
+            // Act
+            JsonNode withScope = loginAndExchangeTokens(CLIENT_ID, certificate, "openid profile " + NUMBER_SCOPE);
+            JsonNode withoutScope = loginAndExchangeTokens(CLIENT_ID, certificate, "openid profile");
+
+            // Assert
+            for (String token : List.of("id_token", "access_token")) {
+                assertThat(claims(withScope.path(token).asText()).path(NUMBER_SCOPE).asText())
+                        .as(token).isEqualTo(PASSPORT_HOLDER.number());
+                assertThat(claims(withoutScope.path(token).asText()).has(NUMBER_SCOPE)).as(token).isFalse();
+            }
+        }
+
+        @Test
+        void login_passportCertificate_derivesTheSameSubjectAsAnIdcWithThatNumber() throws Exception {
+            // Arrange
+            X509Certificate passport = DSS.answer(
+                    TestCertificates.passportHolder(PASSPORT_HOLDER, false), DssStub.QC);
+            X509Certificate renewedPassport = DSS.answer(
+                    TestCertificates.passportHolder(PASSPORT_HOLDER, true), DssStub.QC_WITH_QSCD);
+            X509Certificate identityCard = DSS.answer(
+                    TestCertificates.naturalPerson(PASSPORT_HOLDER, false), DssStub.QC);
+
+            // Act
+            List<String> subjects = List.of(
+                    loginAndExchange(passport, "openid").path("sub").asText(),
+                    loginAndExchange(renewedPassport, "openid").path("sub").asText(),
+                    loginAndExchange(identityCard, "openid").path("sub").asText());
+
+            // Assert
+            assertThat(subjects)
+                    .containsOnly(PASSPORT_SUBJECT)
+                    .noneMatch(subject -> subject.contains(PASSPORT_HOLDER.number()));
+        }
+
+        @Test
+        @ExtendWith(OutputCaptureExtension.class)
+        void login_passportCertificate_neverLogsTheNumberOrTheCertificate(CapturedOutput output) throws Exception {
+            // Arrange
+            X509Certificate accepted = DSS.answer(
+                    TestCertificates.passportHolder(PASSPORT_HOLDER, false), DssStub.QC);
+            X509Certificate revoked = DSS.answer(
+                    TestCertificates.passportHolder(PASSPORT_HOLDER, false), DssStub.REVOKED);
+
+            // Act
+            loginAndExchange(accepted, "openid profile " + NUMBER_SCOPE);
+            certificateLogin(openLogin("openid"), TestCertificates.header(revoked));
+
+            // Assert
+            assertThat(output.getAll())
+                    .contains("event=certificate_login_completed", "result=Denied reason=CertificateRevoked")
+                    .doesNotContain(PASSPORT_HOLDER.number(),
+                            TestCertificates.base64(accepted), TestCertificates.base64(revoked));
+        }
     }
 
     private JsonNode methods(Login login) throws Exception {
