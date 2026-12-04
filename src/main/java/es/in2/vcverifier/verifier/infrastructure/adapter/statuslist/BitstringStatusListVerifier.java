@@ -5,6 +5,7 @@ import es.in2.vcverifier.shared.crypto.CertificateValidationService;
 import es.in2.vcverifier.shared.domain.exception.FailedCommunicationException;
 import es.in2.vcverifier.shared.domain.util.SafeUrlValidator;
 import es.in2.vcverifier.verifier.domain.exception.CredentialException;
+import es.in2.vcverifier.verifier.domain.exception.StatusListCredentialException;
 import es.in2.vcverifier.verifier.domain.model.StatusListCredentialData;
 import es.in2.vcverifier.verifier.domain.service.CredentialStatusVerifier;
 import es.in2.vcverifier.verifier.domain.service.StatusListCredentialService;
@@ -40,7 +41,8 @@ public class BitstringStatusListVerifier implements CredentialStatusVerifier {
     }
 
     @Override
-    public boolean isRevoked(String statusListUrl, String statusIndex, String expectedPurpose) {
+    public boolean isRevoked(String statusListUrl, String statusIndex, String expectedPurpose,
+                             String attestationIssuer) {
         log.info("Checking credential revocation in bitstring status list - URL: {}, Index: {}, Purpose: {}",
                 statusListUrl, statusIndex, expectedPurpose);
 
@@ -50,7 +52,7 @@ public class BitstringStatusListVerifier implements CredentialStatusVerifier {
         log.debug("Status List Credential JWT fetched successfully");
 
         final SignedJWT signedJwt = parseSignedJwt(jwtString);
-        validateStatusListCredentialCertificate(jwtString, signedJwt);
+        validateStatusListCredentialCertificate(jwtString, signedJwt, attestationIssuer);
 
         final StatusListCredentialData statusData = statusListCredentialService.parse(signedJwt);
         log.debug("Status List Credential parsed successfully. Purpose: {}", statusData.statusPurpose());
@@ -129,7 +131,12 @@ public class BitstringStatusListVerifier implements CredentialStatusVerifier {
         return response.body();
     }
 
-    private void validateStatusListCredentialCertificate(String jwtString, SignedJWT signedJwt) {
+    /**
+     * Verifies the list's signature with its x5c certificate and that the certificate belongs to the
+     * issuer of the attestation (EUD-401): same {@code organizationIdentifier}, not necessarily the
+     * same certificate. A list that is not signed so cannot tell the status of the attestation.
+     */
+    private void validateStatusListCredentialCertificate(String jwtString, SignedJWT signedJwt, String attestationIssuer) {
         final Map<String, Object> vcHeader = signedJwt.getHeader().toJSONObject();
 
         final String credentialIssuerDid;
@@ -147,11 +154,19 @@ public class BitstringStatusListVerifier implements CredentialStatusVerifier {
             throw new CredentialException("Unsupported issuer DID format. Expected 'did:elsi:...' but got: " + credentialIssuerDid);
         }
 
-        final String certificateId = credentialIssuerDid.substring("did:elsi:".length());
+        if (attestationIssuer == null || attestationIssuer.isBlank()) {
+            throw new StatusListCredentialException(
+                    "Cannot bind the Status List Credential to the attestation: the attestation has no issuer");
+        }
 
-        certificateValidationService.extractAndVerifyCertificate(jwtString, vcHeader, certificateId);
+        try {
+            certificateValidationService.extractAndVerifyCertificate(jwtString, vcHeader, attestationIssuer);
+        } catch (RuntimeException e) {
+            throw new StatusListCredentialException(
+                    "Status List Credential is not signed by the issuer of the attestation: " + e.getMessage(), e);
+        }
 
-        log.debug("Status List Credential certificate validated successfully for issuer: {}", credentialIssuerDid);
+        log.debug("Status List Credential signed by the attestation issuer: {}", attestationIssuer);
     }
 
     private SignedJWT parseSignedJwt(String jwtString) {

@@ -15,6 +15,10 @@ import es.in2.vcverifier.verifier.domain.model.TokenStatusListData;
 import es.in2.vcverifier.verifier.domain.service.CredentialStatusVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.asn1.ASN1String;
+import org.bouncycastle.asn1.x500.RDN;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -33,6 +37,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Objects;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.Inflater;
@@ -53,6 +58,7 @@ import java.util.zip.InflaterInputStream;
 public class TokenStatusListVerifier implements CredentialStatusVerifier {
 
     private static final String SUPPORTED_TYPE = "TokenStatusListEntry";
+    private static final String DID_ELSI_PREFIX = "did:elsi:";
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final HttpClient httpClient;
@@ -66,7 +72,8 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
     }
 
     @Override
-    public boolean isRevoked(String statusListUrl, String statusIndex, String expectedPurpose) {
+    public boolean isRevoked(String statusListUrl, String statusIndex, String expectedPurpose,
+                             String attestationIssuer) {
         log.info("Checking credential revocation in token status list - URL: {}, Index: {}",
                 statusListUrl, statusIndex);
 
@@ -75,7 +82,7 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
         final String jwtString = fetchTokenStatusListJwt(statusListUrl);
         log.debug("Token Status List JWT fetched successfully");
 
-        final TokenStatusListData statusData = parseTokenStatusList(jwtString);
+        final TokenStatusListData statusData = parseTokenStatusList(jwtString, attestationIssuer);
         log.debug("Token Status List parsed. bitsPerEntry: {}", statusData.bitsPerEntry());
 
         final int totalEntries = (statusData.rawBytes().length * 8) / statusData.bitsPerEntry();
@@ -92,12 +99,13 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
         return isRevoked;
     }
 
-    TokenStatusListData parseTokenStatusList(String jwtString) {
+    TokenStatusListData parseTokenStatusList(String jwtString, String attestationIssuer) {
         try {
             SignedJWT signedJwt = SignedJWT.parse(jwtString);
 
-            // SEC-S5: Verify Token Status List JWT signature before trusting its content.
-            verifyStatusListSignature(signedJwt);
+            // SEC-S5: Verify Token Status List JWT signature before trusting its content,
+            // and that the issuer of the attestation is the one who signed it (EUD-401).
+            verifyStatusListSignature(signedJwt, attestationIssuer);
 
             JsonNode claimsNode = objectMapper.valueToTree(
                     signedJwt.getJWTClaimsSet().toJSONObject()
@@ -132,9 +140,19 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
 
     /**
      * SEC-S5: Verifies the Token Status List JWT signature using issuer DID or x5c certificate.
+     *
+     * <p>EUD-401: the list is accepted only when the issuer of the attestation signed it. With x5c,
+     * the signing certificate must have the attestation issuer's {@code organizationIdentifier}
+     * (another certificate of the same holder is fine: rotation, single-use QTSP certificates).
+     * Without x5c, the DID of the list's {@code iss} must be the attestation's issuer. Its chain is
+     * not validated here: that is left to the trust validation service (EUD-264).
      */
-    private void verifyStatusListSignature(SignedJWT signedJwt) {
+    private void verifyStatusListSignature(SignedJWT signedJwt, String attestationIssuer) {
         try {
+            if (attestationIssuer == null || attestationIssuer.isBlank()) {
+                throw new StatusListCredentialException(
+                        "Cannot bind the Token Status List to the attestation: the attestation has no issuer");
+            }
             String issuer = signedJwt.getJWTClaimsSet().getIssuer();
 
             // Try x5c header first (certificate chain)
@@ -144,6 +162,7 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
                 byte[] certBytes = x5c.get(0).decode();
                 X509Certificate cert = (X509Certificate) cf.generateCertificate(
                         new ByteArrayInputStream(certBytes));
+                requireAttestationIssuerCertificate(cert, attestationIssuer);
                 PublicKey publicKey = cert.getPublicKey();
                 JWSVerifier verifier = buildStatusListVerifier(publicKey);
                 if (!signedJwt.verify(verifier)) {
@@ -155,6 +174,10 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
 
             // Try DID-based key resolution
             if (issuer != null && issuer.startsWith("did:")) {
+                if (!issuer.equals(attestationIssuer)) {
+                    throw new StatusListCredentialException(
+                            "Token Status List is not signed by the issuer of the attestation (DID: " + issuer + ")");
+                }
                 PublicKey publicKey = didService.resolvePublicKeyFromDid(issuer);
                 JWSVerifier verifier = buildStatusListVerifier(publicKey);
                 if (!signedJwt.verify(verifier)) {
@@ -172,6 +195,28 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
         } catch (Exception e) {
             throw new StatusListCredentialException("Token Status List JWT signature verification error: " + e.getMessage(), e);
         }
+    }
+
+    private static void requireAttestationIssuerCertificate(X509Certificate certificate, String attestationIssuer) {
+        String expected = attestationIssuer.startsWith(DID_ELSI_PREFIX)
+                ? attestationIssuer.substring(DID_ELSI_PREFIX.length())
+                : attestationIssuer;
+        String holder = organizationIdentifier(certificate);
+        if (!Objects.equals(expected, holder)) {
+            throw new StatusListCredentialException(
+                    "Token Status List is not signed by the issuer of the attestation: its certificate (x5c) "
+                            + (holder == null ? "has no organizationIdentifier" : "belongs to " + holder));
+        }
+    }
+
+    private static String organizationIdentifier(X509Certificate certificate) {
+        X500Name subject = X500Name.getInstance(certificate.getSubjectX500Principal().getEncoded());
+        RDN[] rdns = subject.getRDNs(BCStyle.ORGANIZATION_IDENTIFIER);
+        if (rdns.length == 0) {
+            return null;
+        }
+        var value = rdns[0].getFirst().getValue();
+        return value instanceof ASN1String text ? text.getString() : value.toString();
     }
 
     // JAdES QTSPs include critical extensions (e.g. "sigT") in the protected header.

@@ -426,7 +426,7 @@ class VpServiceImplTest {
 
             when(bitstringStatusListVerifier.supports("BitstringStatusListEntry")).thenReturn(true);
             when(bitstringStatusListVerifier.isRevoked(
-                    "https://status-list.example.com/status/1", "42", "revocation"))
+                    "https://status-list.example.com/status/1", "42", "revocation", "VATES-FOO"))
                     .thenThrow(new FailedCommunicationException("Connection refused"));
 
             assertThrows(FailedCommunicationException.class,
@@ -456,12 +456,12 @@ class VpServiceImplTest {
             GenericCredential credential = buildGenericCredentialWithRevocation(
                     Instant.now().minus(1, ChronoUnit.MINUTES),
                     Instant.now().plus(5, ChronoUnit.MINUTES),
-                    null, null);
+                    "VATES-FOO", null);
             when(genericCredentialFactory.create(payload)).thenReturn(credential);
 
             when(bitstringStatusListVerifier.supports("BitstringStatusListEntry")).thenReturn(true);
             when(bitstringStatusListVerifier.isRevoked(
-                    "https://status-list.example.com/status/1", "42", "revocation"))
+                    "https://status-list.example.com/status/1", "42", "revocation", "VATES-FOO"))
                     .thenReturn(true);
 
             assertThrows(CredentialRevokedException.class,
