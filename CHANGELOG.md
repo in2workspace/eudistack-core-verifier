@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
+
 ### Changed (EUD-324)
 
 - **EUD-324 — Issuer trust only through the trust validation service (DSS)**: when an attestation is verified, the issuer `x5c` chain is sent to `validateCertificate` for the current time, after the signature, the holder, the validity and the type are correct. The issuer is trusted only if the result is valid, the chain reaches an entity of the issuers list (`http://uri.eudistack.net/19602/LoTEType/EAAProvidersList`) whose `TradeName` is the declared issuer (with or without `did:elsi:`), and the entity has the service `http://uri.eudistack.net/19602/SvcType/EAA/<credential_configuration_id>/Issuance`. Applies to SD-JWT VC (type from `vct`) and to `jwt_vc_json` (type from `type`), for wallet logins and for machine clients.
@@ -20,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed (EUD-324)
 
 - An untrusted issuer of an SD-JWT VC was reported as an invalid signature (`SIGNATURE_INVALID`): the trust error is no longer wrapped.
-- **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
 ### Added (EUD-244, version 3.5.0)
 

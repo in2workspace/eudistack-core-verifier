@@ -175,7 +175,7 @@ class BackendConfigTest {
         return new BackendConfig(new BackendProperties(
                 "https://verifier.example.com",
                 List.of(),
-                null, null, null, null, loginTimeout, null, null, null, selectionTimeout, expiryMargin));
+                null, null, null, null, loginTimeout, null, null, selectionTimeout, expiryMargin));
     }
 
     @Nested
@@ -274,7 +274,7 @@ class BackendConfigTest {
             return new BackendProperties(
                     "https://verifier.example.com",
                     List.of(),
-                    null, null, null, null, null, null, null, null, null, margin);
+                    null, null, null, null, null, null, null, null, margin);
         }
     }
 
