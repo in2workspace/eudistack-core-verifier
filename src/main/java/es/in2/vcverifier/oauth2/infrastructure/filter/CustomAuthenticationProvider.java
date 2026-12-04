@@ -19,6 +19,7 @@ import es.in2.vcverifier.oauth2.domain.exception.TenantMismatchException;
 import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.oauth2.domain.model.RefreshTokenDataCache;
 import es.in2.vcverifier.oauth2.domain.port.OAuth2M2MAuditPort;
+import es.in2.vcverifier.oauth2.domain.port.TenantPowerDomainPort;
 import es.in2.vcverifier.verifier.domain.model.validation.SchemaProfile;
 import es.in2.vcverifier.verifier.domain.service.SchemaProfileRegistry;
 import lombok.RequiredArgsConstructor;
@@ -70,6 +71,7 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
     private final OAuth2M2MAuditPort oAuth2M2MAuditPort;
     private final AuthenticationAuditPort authenticationAuditPort;
     private final AuditTrailPort auditTrailPort;
+    private final TenantPowerDomainPort tenantPowerDomainPort;
 
     @Override
     public Authentication authenticate(Authentication authentication) throws AuthenticationException {
@@ -384,11 +386,12 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
             throw new TenantMismatchException(
                     "Cannot determine request tenant: unable to resolve tenant from request context");
         }
-        boolean tenantAuthorized = powerDomains.stream().anyMatch(domain -> domain.equalsIgnoreCase(requestTenant));
+        String powerDomain = tenantPowerDomainPort.powerDomainOf(requestTenant);
+        boolean tenantAuthorized = powerDomains.stream().anyMatch(domain -> domain.equalsIgnoreCase(powerDomain));
         if (!tenantAuthorized) {
             publishM2MAudit(clientId, String.join(",", powerDomains), AUDIT_OUTCOME_REJECT, AUDIT_REASON_TENANT_MISMATCH);
             throw new TenantMismatchException(
-                    "Credential power domains " + powerDomains + " do not authorize request tenant '" + requestTenant + "'");
+                    "Credential power domains " + powerDomains + " do not authorize request tenant '" + requestTenant + "' (power domain '" + powerDomain + "')");
 
         }
         // Use the request-resolved tenant (already normalized to lowercase by TenantDomainFilter)
