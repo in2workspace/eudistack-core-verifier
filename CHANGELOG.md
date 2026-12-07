@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
+### Security (EUD-401, version 3.6.1)
+
+- **A status list is accepted only when the issuer of the attestation signed it**: the signature of a Token Status List (SD-JWT) or a Bitstring Status List (W3C) was checked with any certificate the list itself carried, even a self-signed one, so whoever controlled the list's address could make a revoked attestation look valid. Now the certificate that signs the list must have the same holder (`organizationIdentifier`) as the attestation's issuer (`iss` or `issuer`); another certificate of the same holder is still accepted (rotation, single-use certificates of a QTSP). A Token Status List signed with the key of a DID, without `x5c`, is accepted only when that DID is the attestation's issuer. Otherwise the status cannot be told, as with a list whose signature does not verify, and the attestation is not valid. The chain of the list's certificate is still not validated (EUD-264).
+
+### Added (version 3.6.0)
+
+- **Power domain per tenant for machines that are not pre-registered**: new setting `verifier.tenant-power-domains` (list of `<tenant>=<DOMAIN>` entries, empty by default; env `VERIFIER_TENANTPOWERDOMAINS`, comma separated, e.g. `VERIFIER_TENANTPOWERDOMAINS=dome-dev2=DOME`; the tenant is matched trimmed and case-insensitive, a malformed entry stops the startup). The `client_credentials` grant of an unregistered machine is accepted when one of its `mandate.power[].domain` equals the power domain of the request tenant. A tenant not listed keeps using its own name (current behaviour), and a mapping to `EUDISTACK` is ignored with a warning. The `tenant` claim of the token is still the tenant name, and pre-registered clients are unchanged. Example: `dome-dev2=DOME` makes `dome-dev2` accept credentials with domain `DOME` and refuse `DOME-DEV2`.
+
 ### Added (EUD-244, version 3.5.0)
 
 - **EUD-244 — Audit events (catalogue 2.2.0)**: `SystemAuthenticated` for the client-credentials grant of machine clients and `ExternalSystemAccess` for the calls to the client registry and the trusted list, handed through the `AuditTrailPort` to the transactional audit outbox of `auditoria-spring-boot-starter` when `auditoria.publisher.enabled=true`. Both switches (`auditoria.publisher.enabled`, `auditoria.dispatcher.enabled`) are off by default and the Verifier behaves as before.
@@ -19,10 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A login that expires on the method selection can still return the user to the application**: pending logins are now kept for the longest login expiry plus a margin (20 minutes with the default settings, 10 before), so `/api/login/abort` still returns the application's address with `access_denied`, `login_timeout`, the `state` and the `iss` after the login expired. Past the margin it still answers 404. An expired login still cannot be completed: every login path checks the login's own expiry, not the cache's.
 - **New setting `verifier.backend.login-expiry-margin-seconds`** (`VERIFIER_OAUTH2_LOGIN_EXPIRY_MARGIN_SECONDS`, 600 s by default, global): the margin above. A negative value, or one above 3600 s, is rejected at startup.
-
-### Security (EUD-401, version 3.5.4)
-
-- **A status list is accepted only when the issuer of the attestation signed it**: the signature of a Token Status List (SD-JWT) or a Bitstring Status List (W3C) was checked with any certificate the list itself carried, even a self-signed one, so whoever controlled the list's address could make a revoked attestation look valid. Now the certificate that signs the list must have the same holder (`organizationIdentifier`) as the attestation's issuer (`iss` or `issuer`); another certificate of the same holder is still accepted (rotation, single-use certificates of a QTSP). A Token Status List signed with the key of a DID, without `x5c`, is accepted only when that DID is the attestation's issuer. Otherwise the status cannot be told, as with a list whose signature does not verify, and the attestation is not valid. The chain of the list's certificate is still not validated (EUD-264).
 
 ### Fixed (EUD-393, version 3.5.3)
 
