@@ -195,6 +195,11 @@ verifier:
     subject-key: ${VERIFIER_CERTIFICATELOGIN_SUBJECTKEY:}
     tenants: {}
 
+  # Power domain accepted per tenant for machines that are NOT pre-registered (client_credentials),
+  # as <tenant>=<DOMAIN> entries. A tenant not listed uses its own name; EUDISTACK is ignored.
+  # Env: VERIFIER_TENANTPOWERDOMAINS=dome-dev2=DOME (comma separated). A malformed entry stops the startup.
+  tenant-power-domains: []
+
   trust-validation:
     url: ${VERIFIER_TRUSTVALIDATION_URL:}
     timeout: ${VERIFIER_TRUSTVALIDATION_TIMEOUT:5s}
