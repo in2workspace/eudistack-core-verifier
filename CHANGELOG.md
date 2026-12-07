@@ -6,7 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (EUD-390, version 3.6.0)
+- **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
+
+### Changed (EUD-390, version 3.7.0)
 
 - **EUD-390 — The Verifier compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.
   - **Public mode** (no credentials, an outside clone or a PR from a fork): no GitHub Packages repository, no starter, only `src/main` and `src/test`; the audit trail is the no-op.
@@ -16,8 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
 
 **Deploy note (EUD-390):** merge the shared workflows first and point `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` at their merge commit (they point at the branch `feature/EUD-390-audit-source-sets` until then). `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
-
-- **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
 ### Added (version 3.6.0)
 
