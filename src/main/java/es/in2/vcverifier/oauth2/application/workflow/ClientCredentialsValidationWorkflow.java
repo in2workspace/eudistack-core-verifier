@@ -101,7 +101,7 @@ public class ClientCredentialsValidationWorkflow {
         ECPublicKey holderKey = vpService.extractHolderKey(decodedVpToken);
         try {
             jwtService.verifyJWTWithECKey(clientAssertion, holderKey);
-        } catch (JWTVerificationException e) {
+        } catch (JWTVerificationException _) {
             throw new InvalidProofOfPossessionException("client_assertion is not signed with the attestation holder key");
         }
     }

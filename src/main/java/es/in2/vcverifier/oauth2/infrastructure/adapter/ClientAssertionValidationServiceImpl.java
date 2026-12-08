@@ -137,7 +137,7 @@ public class ClientAssertionValidationServiceImpl implements ClientAssertionVali
         long iat;
         try {
             iat = jwtService.extractIssuedAtFromPayload(payload);
-        } catch (JWTClaimMissingException e) {
+        } catch (JWTClaimMissingException _) {
             log.error("ClientAssertionValidation -- validateLifetime -- The 'iat' (issued at) claim is missing or invalid.");
             return false;
         }

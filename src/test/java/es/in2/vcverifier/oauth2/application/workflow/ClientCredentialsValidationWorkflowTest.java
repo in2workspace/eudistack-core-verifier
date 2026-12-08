@@ -304,6 +304,6 @@ class ClientCredentialsValidationWorkflowTest {
             DispatchDecision.permitted("learcredential.machine.w3c.3", CredentialFormat.BUMPED_V2_0, DispatchReason.BY_TYPE));
         when(schemaProfileRegistry.findByConfigId("learcredential.machine.w3c.3")).thenReturn(
                 Optional.of(new SchemaProfile("learcredential.machine.w3c.3", null, null, null, Set.of("client_credentials"), false, null, null)));
-        when(clientAssertionValidationService.verifyClientAssertionJWTClaims(eq(CLIENT_ID), eq(payload))).thenReturn(true);
+        when(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, payload)).thenReturn(true);
     }
 }

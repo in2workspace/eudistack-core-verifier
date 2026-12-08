@@ -129,7 +129,7 @@ public class VpServiceImpl implements VpService {
         SignedJWT jwtCredential = extractFirstVerifiableCredential(verifiablePresentation);
         try {
             return cryptographicBindingValidator.resolveHolderKey(jwtCredential).toECPublicKey();
-        } catch (JOSEException e) {
+        } catch (JOSEException _) {
             throw new InvalidVPtokenException("Cannot extract EC public key from the credential holder key");
         }
     }

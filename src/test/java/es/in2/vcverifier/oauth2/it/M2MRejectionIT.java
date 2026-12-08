@@ -303,7 +303,7 @@ class M2MRejectionIT {
 
     @Test
     void rejectsPresentationNotBoundToTheAttestationHolder_returnsBinaryInvalidClient() throws Exception {
-        when(clientCredentialsValidationWorkflow.validateClientCredentialsGrant(eq(CLIENT_ID), eq(CLIENT_ASSERTION)))
+        when(clientCredentialsValidationWorkflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION))
                 .thenThrow(new InvalidScopeException("Cryptographic binding mismatch"));
 
         performClientCredentialsRequest()
