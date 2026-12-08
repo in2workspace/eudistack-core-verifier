@@ -113,7 +113,7 @@ public class CryptographicBindingValidator {
 
         String mandateeId = extractMandateeIdFromVc(jwtCredential);
         if (mandateeId != null && mandateeId.startsWith("did:")) {
-            log.info("[BIND] Holder key resolved via mandatee.id: {}", mandateeId);
+            log.info("[BIND] Holder key resolved via mandatee.id");
             return resolveEcKeyFromDid(normalizeDid(mandateeId));
         }
 
