@@ -2,6 +2,7 @@ package es.in2.vcverifier.verifier.infrastructure.adapter;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jwt.SignedJWT;
 import es.in2.vcverifier.verifier.domain.exception.*;
@@ -121,6 +122,16 @@ public class VpServiceImpl implements VpService {
         }
 
         log.info("Verifiable Presentation validation completed successfully");
+    }
+
+    @Override
+    public ECPublicKey extractHolderKey(String verifiablePresentation) {
+        SignedJWT jwtCredential = extractFirstVerifiableCredential(verifiablePresentation);
+        try {
+            return cryptographicBindingValidator.resolveHolderKey(jwtCredential).toECPublicKey();
+        } catch (JOSEException e) {
+            throw new InvalidVPtokenException("Cannot extract EC public key from the credential holder key");
+        }
     }
 
     @Override

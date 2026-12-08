@@ -17,6 +17,8 @@ import es.in2.vcverifier.verifier.domain.service.CredentialSchemaDispatcher;
 import es.in2.vcverifier.verifier.domain.service.SchemaProfileRegistry;
 import es.in2.vcverifier.oauth2.domain.service.ClientAssertionValidationService;
 import es.in2.vcverifier.shared.crypto.JWTService;
+import es.in2.vcverifier.shared.domain.exception.JWTVerificationException;
+import es.in2.vcverifier.verifier.domain.exception.InvalidScopeException;
 import es.in2.vcverifier.verifier.domain.service.VpService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.nio.charset.StandardCharsets;
+import java.security.interfaces.ECPublicKey;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.Set;
@@ -87,11 +90,14 @@ class ClientCredentialsValidationWorkflowTest {
         when(schemaProfileRegistry.findByConfigId("learcredential.machine.w3c.3")).thenReturn(
                 Optional.of(new SchemaProfile("learcredential.machine.w3c.3", null, null, null, Set.of("client_credentials", "authorization_code"), false, null, null)));
         when(clientAssertionValidationService.verifyClientAssertionJWTClaims(eq(CLIENT_ID), eq(payload))).thenReturn(true);
+        ECPublicKey holderKey = mock(ECPublicKey.class);
+        when(vpService.extractHolderKey(VP_TOKEN_RAW)).thenReturn(holderKey);
 
         JsonNode result = workflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION);
 
         assertThat(result).isEqualTo(credential);
-        verify(vpService).verifyVerifiablePresentation(VP_TOKEN_RAW, false);
+        verify(vpService).verifyVerifiablePresentation(VP_TOKEN_RAW, true);
+        verify(jwtService).verifyJWTWithECKey(CLIENT_ASSERTION, holderKey);
         verify(credentialVerificationLogger).logVerifiedOk("learcredential.machine.w3c.3");
         verify(credentialVerificationLogger, never()).logVerifiedError(any(), any());
     }
@@ -231,7 +237,7 @@ class ClientCredentialsValidationWorkflowTest {
         when(schemaProfileRegistry.findByConfigId("learcredential.machine.w3c.3")).thenReturn(
                 Optional.of(new SchemaProfile("learcredential.machine.w3c.3", null, null, null, Set.of("client_credentials"), false, null, null)));
         when(clientAssertionValidationService.verifyClientAssertionJWTClaims(eq(CLIENT_ID), eq(payload))).thenReturn(true);
-        doThrow(new RuntimeException("VP invalid")).when(vpService).verifyVerifiablePresentation(VP_TOKEN_RAW, false);
+        doThrow(new RuntimeException("VP invalid")).when(vpService).verifyVerifiablePresentation(VP_TOKEN_RAW, true);
 
         assertThatThrownBy(() -> workflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION))
                 .isInstanceOf(RuntimeException.class)
@@ -239,5 +245,65 @@ class ClientCredentialsValidationWorkflowTest {
 
         verify(credentialVerificationLogger).logVerifiedError(eq("learcredential.machine.w3c.3"), any());
         verify(credentialVerificationLogger, never()).logVerifiedOk(any());
+        verify(vpService, never()).extractHolderKey(any());
+    }
+
+    @Test
+    @DisplayName("execute() requires the cryptographic binding of the presentation with the attestation holder")
+    void execute_requiresHolderBindingOfThePresentation() {
+        givenEligibleMachineCredentialWithValidClaims();
+        doThrow(new RuntimeException("Cryptographic binding mismatch")).when(vpService).verifyVerifiablePresentation(VP_TOKEN_RAW, true);
+
+        assertThatThrownBy(() -> workflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION))
+                .hasMessageContaining("Cryptographic binding mismatch");
+
+        verify(vpService, never()).verifyVerifiablePresentation(VP_TOKEN_RAW, false);
+        verify(credentialVerificationLogger, never()).logVerifiedOk(any());
+    }
+
+    @Test
+    @DisplayName("execute() rejects a client_assertion not signed with the attestation holder key")
+    void execute_rejectsClientAssertionSignedWithAnotherKey() {
+        givenEligibleMachineCredentialWithValidClaims();
+        ECPublicKey holderKey = mock(ECPublicKey.class);
+        when(vpService.extractHolderKey(VP_TOKEN_RAW)).thenReturn(holderKey);
+        doThrow(new JWTVerificationException("Invalid JWT signature for EC key"))
+                .when(jwtService).verifyJWTWithECKey(CLIENT_ASSERTION, holderKey);
+
+        assertThatThrownBy(() -> workflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION))
+                .isInstanceOf(InvalidProofOfPossessionException.class);
+
+        verify(credentialVerificationLogger).logVerifiedError(eq("learcredential.machine.w3c.3"), any());
+        verify(credentialVerificationLogger, never()).logVerifiedOk(any());
+    }
+
+    @Test
+    @DisplayName("execute() rejects an attestation with no holder key to check the client_assertion against")
+    void execute_rejectsAttestationWithoutHolderKey() {
+        givenEligibleMachineCredentialWithValidClaims();
+        when(vpService.extractHolderKey(VP_TOKEN_RAW))
+                .thenThrow(new InvalidScopeException("Credential missing cnf.jwk / cnf.kid / mandatee.id"));
+
+        assertThatThrownBy(() -> workflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION))
+                .isInstanceOf(InvalidScopeException.class);
+
+        verify(jwtService, never()).verifyJWTWithECKey(any(), any());
+        verify(credentialVerificationLogger, never()).logVerifiedOk(any());
+    }
+
+    private void givenEligibleMachineCredentialWithValidClaims() {
+        SignedJWT signedJWT = mock(SignedJWT.class);
+        Payload payload = mock(Payload.class);
+        ObjectNode credential = buildMachineCredential();
+
+        when(jwtService.parseJWT(CLIENT_ASSERTION)).thenReturn(signedJWT);
+        when(jwtService.extractPayloadFromSignedJWT(signedJWT)).thenReturn(payload);
+        when(jwtService.extractClaimFromPayload(payload, "vp_token")).thenReturn(VP_TOKEN_B64);
+        when(vpService.extractCredentialFromVerifiablePresentationAsJsonNode(VP_TOKEN_RAW)).thenReturn(credential);
+        when(credentialSchemaDispatcher.dispatch(credential)).thenReturn(
+            DispatchDecision.permitted("learcredential.machine.w3c.3", CredentialFormat.BUMPED_V2_0, DispatchReason.BY_TYPE));
+        when(schemaProfileRegistry.findByConfigId("learcredential.machine.w3c.3")).thenReturn(
+                Optional.of(new SchemaProfile("learcredential.machine.w3c.3", null, null, null, Set.of("client_credentials"), false, null, null)));
+        when(clientAssertionValidationService.verifyClientAssertionJWTClaims(eq(CLIENT_ID), eq(payload))).thenReturn(true);
     }
 }

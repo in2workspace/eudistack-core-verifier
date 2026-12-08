@@ -12,12 +12,14 @@ import es.in2.vcverifier.verifier.domain.service.CredentialSchemaDispatcher;
 import es.in2.vcverifier.verifier.domain.service.SchemaProfileRegistry;
 import es.in2.vcverifier.oauth2.domain.service.ClientAssertionValidationService;
 import es.in2.vcverifier.shared.crypto.JWTService;
+import es.in2.vcverifier.shared.domain.exception.JWTVerificationException;
 import es.in2.vcverifier.verifier.domain.service.VpService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.security.interfaces.ECPublicKey;
 import java.util.Base64;
 
 /**
@@ -81,16 +83,26 @@ public class ClientCredentialsValidationWorkflow {
                 throw new InvalidProofOfPossessionException("Invalid JWT claims from assertion");
             }
 
-            // Full VP validation — cnf.jwk binding skipped:
-            // the calling app does not hold the wallet's private key.
-            vpService.verifyVerifiablePresentation(decodedVpToken, false);
+            vpService.verifyVerifiablePresentation(decodedVpToken, true);
             log.info("ClientCredentialsValidationWorkflow: VP validated successfully");
+
+            verifyClientAssertionSignature(clientAssertion, decodedVpToken);
+            log.info("ClientCredentialsValidationWorkflow: client_assertion signed with the attestation holder key");
 
             credentialVerificationLogger.logVerifiedOk(configurationId);
             return vc;
         } catch (RuntimeException e) {
             credentialVerificationLogger.logVerifiedError(configurationId, e);
             throw e;
+        }
+    }
+
+    private void verifyClientAssertionSignature(String clientAssertion, String decodedVpToken) {
+        ECPublicKey holderKey = vpService.extractHolderKey(decodedVpToken);
+        try {
+            jwtService.verifyJWTWithECKey(clientAssertion, holderKey);
+        } catch (JWTVerificationException e) {
+            throw new InvalidProofOfPossessionException("client_assertion is not signed with the attestation holder key");
         }
     }
 

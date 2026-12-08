@@ -95,30 +95,26 @@ public class CryptographicBindingValidator {
         if (vpSignerKey == null) {
             throw new InvalidScopeException("Cannot extract VP signer key — cannot validate cryptographic binding");
         }
+        validateBindingByJwkThumbprint(vpSignerKey, resolveHolderKey(jwtCredential));
+    }
 
-        // Strategy 1: cnf.jwk
+    public ECKey resolveHolderKey(SignedJWT jwtCredential) {
         ECKey cnfJwk = extractCnfJwkFromVc(jwtCredential);
         if (cnfJwk != null) {
-            log.info("[BIND] Validating binding via cnf.jwk");
-            validateBindingByJwkThumbprint(vpSignerKey, cnfJwk);
-            return;
+            log.info("[BIND] Holder key resolved via cnf.jwk");
+            return cnfJwk;
         }
 
-        // Strategy 2: cnf.kid (DID URL)
         String cnfKid = extractCnfKidFromVc(jwtCredential);
         if (cnfKid != null) {
-            log.info("[BIND] Validating binding via cnf.kid: {}", cnfKid);
-            ECKey resolved = resolveEcKeyFromDid(normalizeDid(cnfKid));
-            validateBindingByJwkThumbprint(vpSignerKey, resolved);
-            return;
+            log.info("[BIND] Holder key resolved via cnf.kid: {}", cnfKid);
+            return resolveEcKeyFromDid(normalizeDid(cnfKid));
         }
 
-        // Strategy 3: mandatee.id fallback
         String mandateeId = extractMandateeIdFromVc(jwtCredential);
         if (mandateeId != null && mandateeId.startsWith("did:")) {
-            ECKey resolved = resolveEcKeyFromDid(normalizeDid(mandateeId));
-            validateBindingByJwkThumbprint(vpSignerKey, resolved);
-            return;
+            log.info("[BIND] Holder key resolved via mandatee.id: {}", mandateeId);
+            return resolveEcKeyFromDid(normalizeDid(mandateeId));
         }
 
         throw new InvalidScopeException(
