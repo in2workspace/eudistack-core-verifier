@@ -5,6 +5,7 @@ import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.JtiTokenCache;
 import es.in2.vcverifier.oauth2.domain.service.ClientAssertionValidationService;
 import es.in2.vcverifier.shared.crypto.JWTService;
+import es.in2.vcverifier.shared.domain.exception.JWTClaimMissingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ClientAssertionValidationServiceImpl implements ClientAssertionValidationService {
 
+    static final long MAX_ASSERTION_LIFETIME_SECONDS = 300;
+
     private final BackendConfig backendConfig;
     private final JtiTokenCache jtiTokenCache;
     private final JWTService jwtService;
@@ -29,7 +32,8 @@ public class ClientAssertionValidationServiceImpl implements ClientAssertionVali
         return validateIssuerAndSubject(clientId, payload) &&
                 validateAudience(payload) &&
                 validateJti(payload) &&
-                validateExpiration(payload);
+                validateExpiration(payload) &&
+                validateLifetime(payload);
     }
 
     private boolean validateIssuerAndSubject(String clientId, Payload payload) {
@@ -126,6 +130,24 @@ public class ClientAssertionValidationServiceImpl implements ClientAssertionVali
             return false;
         }
         log.info("ClientAssertionValidation -- Expiration validation successful: 'exp' (expiration) is valid");
+        return true;
+    }
+
+    private boolean validateLifetime(Payload payload) {
+        long iat;
+        try {
+            iat = jwtService.extractIssuedAtFromPayload(payload);
+        } catch (JWTClaimMissingException e) {
+            log.error("ClientAssertionValidation -- validateLifetime -- The 'iat' (issued at) claim is missing or invalid.");
+            return false;
+        }
+        long exp = jwtService.extractExpirationFromPayload(payload);
+        if (exp - iat > MAX_ASSERTION_LIFETIME_SECONDS) {
+            log.error("ClientAssertionValidation -- validateLifetime -- 'exp' - 'iat' is {} seconds, above the maximum of {}.",
+                    exp - iat, MAX_ASSERTION_LIFETIME_SECONDS);
+            return false;
+        }
+        log.info("ClientAssertionValidation -- Lifetime validation successful: 'exp' - 'iat' is within {} seconds", MAX_ASSERTION_LIFETIME_SECONDS);
         return true;
     }
 }
