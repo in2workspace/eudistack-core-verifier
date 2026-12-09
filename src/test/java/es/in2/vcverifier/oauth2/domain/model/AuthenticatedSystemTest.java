@@ -127,6 +127,8 @@ class AuthenticatedSystemTest {
                 "\u3164",
                 "a\uFE0F.example",
                 "\uFFA0",
+                "\uD80D\uDC41",
+                "\uD80D\uDC42\uD80D\uDC41",
                 "a\uDB40\uDD00.example",
                 "a".repeat(257));
     }
