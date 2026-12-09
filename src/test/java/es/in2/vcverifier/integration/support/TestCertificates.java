@@ -34,6 +34,7 @@ public final class TestCertificates {
     private static final ASN1ObjectIdentifier QC_SSCD = new ASN1ObjectIdentifier("0.4.0.1862.1.4");
     private static final ASN1ObjectIdentifier QC_TYPE = new ASN1ObjectIdentifier("0.4.0.1862.1.6");
     private static final ASN1ObjectIdentifier QC_TYPE_ESIGN = new ASN1ObjectIdentifier("0.4.0.1862.1.6.1");
+    private static final ASN1ObjectIdentifier QC_TYPE_ESEAL = new ASN1ObjectIdentifier("0.4.0.1862.1.6.2");
     private static final X500Name CA_NAME = new X500NameBuilder(BCStyle.INSTANCE)
             .addRDN(BCStyle.C, "ES")
             .addRDN(BCStyle.O, "EUDIStack Test")
@@ -73,6 +74,17 @@ public final class TestCertificates {
         return issue(subject, person.email(), false, Instant.now().plus(365, ChronoUnit.DAYS));
     }
 
+    public static X509Certificate seal(String organizationIdentifier) {
+        X500Name subject = new X500NameBuilder(BCStyle.INSTANCE)
+                .addRDN(BCStyle.C, "ES")
+                .addRDN(ORGANIZATION_IDENTIFIER, organizationIdentifier)
+                .addRDN(BCStyle.O, "ENTIDAD DE PRUEBAS")
+                .addRDN(BCStyle.CN, "SELLO DE ENTIDAD DE PRUEBAS")
+                .build();
+        return build(CA_NAME, subject, keyPair(), CA_KEYS.getPrivate(), null, true, QC_TYPE_ESEAL,
+                Instant.now().plus(365, ChronoUnit.DAYS));
+    }
+
     public static X509Certificate expired(Person person) {
         return issue(subject(person).build(), person.email(), false, Instant.now().minus(1, ChronoUnit.DAYS));
     }
@@ -80,7 +92,7 @@ public final class TestCertificates {
     public static X509Certificate selfSigned(Person person) {
         KeyPair keys = keyPair();
         X500Name subject = subject(person).build();
-        return build(subject, subject, keys, keys.getPrivate(), person.email(), false,
+        return build(subject, subject, keys, keys.getPrivate(), person.email(), false, QC_TYPE_ESIGN,
                 Instant.now().plus(365, ChronoUnit.DAYS));
     }
 
@@ -110,18 +122,19 @@ public final class TestCertificates {
     }
 
     private static X509Certificate issue(X500Name subject, String email, boolean qscd, Instant notAfter) {
-        return build(CA_NAME, subject, keyPair(), CA_KEYS.getPrivate(), email, qscd, notAfter);
+        return build(CA_NAME, subject, keyPair(), CA_KEYS.getPrivate(), email, qscd, QC_TYPE_ESIGN, notAfter);
     }
 
     private static X509Certificate build(X500Name issuer, X500Name subject, KeyPair subjectKeys, PrivateKey signer,
-                                         String email, boolean qscd, Instant notAfter) {
+                                         String email, boolean qscd, ASN1ObjectIdentifier qcType,
+                                         Instant notAfter) {
         try {
             JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(issuer,
                     BigInteger.valueOf(SERIAL.incrementAndGet()), Date.from(notAfter.minus(700, ChronoUnit.DAYS)),
                     Date.from(notAfter), subject, subjectKeys.getPublic());
             builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(false));
             builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.digitalSignature));
-            builder.addExtension(QC_STATEMENTS, false, qcStatements(qscd));
+            builder.addExtension(QC_STATEMENTS, false, qcStatements(qscd, qcType));
             if (email != null) {
                 builder.addExtension(Extension.subjectAlternativeName, false,
                         new GeneralNames(new GeneralName(GeneralName.rfc822Name, email)));
@@ -133,7 +146,7 @@ public final class TestCertificates {
         }
     }
 
-    private static DERSequence qcStatements(boolean qscd) {
+    private static DERSequence qcStatements(boolean qscd, ASN1ObjectIdentifier qcType) {
         ASN1EncodableVector statements = new ASN1EncodableVector();
         statements.add(new DERSequence(QC_COMPLIANCE));
         if (qscd) {
@@ -141,7 +154,7 @@ public final class TestCertificates {
         }
         ASN1EncodableVector type = new ASN1EncodableVector();
         type.add(QC_TYPE);
-        type.add(new DERSequence(QC_TYPE_ESIGN));
+        type.add(new DERSequence(qcType));
         statements.add(new DERSequence(type));
         return new DERSequence(statements);
     }

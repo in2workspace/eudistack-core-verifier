@@ -10,8 +10,6 @@ import es.in2.vcverifier.verifier.domain.port.CertificateTrustValidationPort;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.bouncycastle.asn1.ASN1ObjectIdentifier;
-import org.bouncycastle.asn1.x500.X500Name;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -40,7 +38,6 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
 
     static final String VALIDATE_CERTIFICATE_PATH = "/services/rest/certificate-validation/validateCertificate";
     static final int MAX_RESPONSE_BYTES = 1024 * 1024;
-    private static final ASN1ObjectIdentifier ORGANIZATION_IDENTIFIER = new ASN1ObjectIdentifier("2.5.4.97");
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -67,7 +64,7 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
                 return new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
             }
             CertificateTrust trust = DssReportTranslator.translate(objectMapper.readTree(response.body()),
-                    hasOrganizationIdentifier(certificate), clock.instant(), trustValidationProperties.maxListAge());
+                    clock.instant(), trustValidationProperties.maxListAge());
             log.info("event=trust_validation_done result={}", describe(trust));
             return trust;
         } catch (InterruptedException _) {
@@ -109,11 +106,6 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
     private ObjectNode remoteCertificate(X509Certificate certificate) throws CertificateEncodingException {
         return objectMapper.createObjectNode()
                 .put("encodedCertificate", Base64.getEncoder().encodeToString(certificate.getEncoded()));
-    }
-
-    private static boolean hasOrganizationIdentifier(X509Certificate certificate) {
-        X500Name subject = X500Name.getInstance(certificate.getSubjectX500Principal().getEncoded());
-        return subject.getRDNs(ORGANIZATION_IDENTIFIER).length > 0;
     }
 
     private static String describe(CertificateTrust trust) {
