@@ -6,11 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-09
+
+### Added
+
+- **Power domain per tenant for machines that are not pre-registered** (EUD-392): new setting `verifier.tenant-power-domains` (list of `<tenant>=<DOMAIN>` entries, empty by default; env `VERIFIER_TENANTPOWERDOMAINS`, comma separated, e.g. `VERIFIER_TENANTPOWERDOMAINS=dome-dev2=DOME`; the tenant is matched trimmed and case-insensitive, a malformed entry stops the startup). The `client_credentials` grant of an unregistered machine is accepted when one of its `mandate.power[].domain` equals the power domain of the request tenant. A tenant not listed keeps using its own name (current behaviour), and a mapping to `EUDISTACK` is ignored with a warning. The `tenant` claim of the token is still the tenant name, and pre-registered clients are unchanged. Example: `dome-dev2=DOME` makes `dome-dev2` accept credentials with domain `DOME` and refuse `DOME-DEV2`.
+- **Configurable rate limits**: `verifier.rate-limit.auth-per-minute` (`VERIFIER_RATE_LIMIT_AUTH_PER_MINUTE`, default 30) and `verifier.rate-limit.general-per-minute` (`VERIFIER_RATE_LIMIT_GENERAL_PER_MINUTE`, default 120). A value of 0 or less turns that bucket off. STG and PRO keep the defaults unless the variable is set.
+
+### Fixed
+
+- **EUD-373 — a login that expires on the method selection can still return the user to the application**: pending logins are now kept for the longest login expiry plus a margin (20 minutes with the default settings, 10 before), so `/api/login/abort` still returns the application's address with `access_denied`, `login_timeout`, the `state` and the `iss` after the login expired. Past the margin it still answers 404. An expired login still cannot be completed: every login path checks the login's own expiry, not the cache's. New setting `verifier.backend.login-expiry-margin-seconds` (`VERIFIER_OAUTH2_LOGIN_EXPIRY_MARGIN_SECONDS`, 600 s by default, global): a negative value, or one above 3600 s, is rejected at startup.
+- **EUD-393 — a certificate with a passport number can log in**: a `serialNumber` of the form `PAS<country>-<number>` (ETSI EN 319 412-1 §5.1.3) was refused as `certificate_not_qualified`. It now works like an `IDC` one, and the clients with the `personal_administrative_number` scope receive the number. `PNO` and `TIN` are still refused.
+
+## [Unreleased]
+
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
-
-### Added (version 3.6.0)
-
-- **Power domain per tenant for machines that are not pre-registered**: new setting `verifier.tenant-power-domains` (list of `<tenant>=<DOMAIN>` entries, empty by default; env `VERIFIER_TENANTPOWERDOMAINS`, comma separated, e.g. `VERIFIER_TENANTPOWERDOMAINS=dome-dev2=DOME`; the tenant is matched trimmed and case-insensitive, a malformed entry stops the startup). The `client_credentials` grant of an unregistered machine is accepted when one of its `mandate.power[].domain` equals the power domain of the request tenant. A tenant not listed keeps using its own name (current behaviour), and a mapping to `EUDISTACK` is ignored with a warning. The `tenant` claim of the token is still the tenant name, and pre-registered clients are unchanged. Example: `dome-dev2=DOME` makes `dome-dev2` accept credentials with domain `DOME` and refuse `DOME-DEV2`.
 
 ### Added (EUD-244, version 3.5.0)
 
@@ -18,15 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EUD-244 — Audit context before Spring Security**: the audit context is opened ahead of the security filter chain, where the token endpoint authenticates clients.
 - **EUD-244 — Audit API token as a machine**: with `auditoria.dispatcher.enabled=true` the Verifier asks its own token endpoint for the token of the Audit API (`client_credentials` with its machine attestation), instead of holding a bearer. It needs `AUDIT_M2M_TOKEN_URL` (https; plain http only on localhost or with `auditoria.client.allow-insecure-http=true`), `AUDIT_M2M_TENANT`, `AUDIT_M2M_CLIENT_ID`, `AUDIT_M2M_CREDENTIAL`, `AUDIT_M2M_PRIVATE_KEY` and `AUDIT_M2M_ASSERTION_AUDIENCE`, and does not start without them. The token has the audience of the Verifier (PA-03).
 - **EUD-244 — Refused machines do not flood the trail**: a refused authentication with a `client_id` that is too long or has unexpected characters is not reported, and the refusals of one client, tenant and reason, and all of them together, are limited per minute. An accepted one is always reported, with the validated system as the actor, and a failure to report it answers `server_error`.
-
-### Fixed (EUD-373, version 3.5.2)
-
-- **A login that expires on the method selection can still return the user to the application**: pending logins are now kept for the longest login expiry plus a margin (20 minutes with the default settings, 10 before), so `/api/login/abort` still returns the application's address with `access_denied`, `login_timeout`, the `state` and the `iss` after the login expired. Past the margin it still answers 404. An expired login still cannot be completed: every login path checks the login's own expiry, not the cache's.
-- **New setting `verifier.backend.login-expiry-margin-seconds`** (`VERIFIER_OAUTH2_LOGIN_EXPIRY_MARGIN_SECONDS`, 600 s by default, global): the margin above. A negative value, or one above 3600 s, is rejected at startup.
-
-### Fixed (EUD-393, version 3.5.3)
-
-- **A certificate with a passport number can log in**: a `serialNumber` of the form `PAS<country>-<number>` (ETSI EN 319 412-1 §5.1.3) was refused as `certificate_not_qualified`. It now works like an `IDC` one, and the clients with the `personal_administrative_number` scope receive the number. `PNO` and `TIN` are still refused.
 
 ### Added
 
