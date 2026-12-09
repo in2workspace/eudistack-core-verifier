@@ -21,6 +21,7 @@ import java.util.Set;
 public class ClientAssertionValidationServiceImpl implements ClientAssertionValidationService {
 
     static final long MAX_ASSERTION_LIFETIME_SECONDS = 300;
+    static final long MAX_CLOCK_SKEW_SECONDS = 60;
 
     private final BackendConfig backendConfig;
     private final JtiTokenCache jtiTokenCache;
@@ -142,6 +143,16 @@ public class ClientAssertionValidationServiceImpl implements ClientAssertionVali
             return false;
         }
         long exp = jwtService.extractExpirationFromPayload(payload);
+        if (exp <= iat) {
+            log.error("ClientAssertionValidation -- validateLifetime -- 'exp' is not after 'iat'.");
+            return false;
+        }
+        long currentTimeInSeconds = System.currentTimeMillis() / 1000;
+        if (iat > currentTimeInSeconds + MAX_CLOCK_SKEW_SECONDS) {
+            log.error("ClientAssertionValidation -- validateLifetime -- 'iat' is {} seconds in the future, above the allowed clock skew of {}.",
+                    iat - currentTimeInSeconds, MAX_CLOCK_SKEW_SECONDS);
+            return false;
+        }
         if (exp - iat > MAX_ASSERTION_LIFETIME_SECONDS) {
             log.error("ClientAssertionValidation -- validateLifetime -- 'exp' - 'iat' is {} seconds, above the maximum of {}.",
                     exp - iat, MAX_ASSERTION_LIFETIME_SECONDS);

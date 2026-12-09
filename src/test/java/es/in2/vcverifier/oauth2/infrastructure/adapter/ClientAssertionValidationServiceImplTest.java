@@ -230,6 +230,46 @@ class ClientAssertionValidationServiceImplTest {
         assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
     }
 
+    @Test
+    void verifyClientAssertionJWTClaims_iatBeyondTheClockSkew_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long iat = nowInSeconds() + 120;
+        givenIssuedAtAndExpiration(mockPayload, iat, iat + 120);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_iatWithinTheClockSkew_shouldReturnTrue() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long iat = nowInSeconds() + 30;
+        givenIssuedAtAndExpiration(mockPayload, iat, iat + 120);
+
+        assertTrue(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_expEqualToIat_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long iat = nowInSeconds() + 10;
+        givenIssuedAtAndExpiration(mockPayload, iat, iat);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_iatInMillisecondsAndExpInSeconds_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        givenIssuedAtAndExpiration(mockPayload, System.currentTimeMillis(), nowInSeconds() + 120);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    private void givenIssuedAtAndExpiration(Payload payload, long iat, long exp) {
+        when(jwtService.extractIssuedAtFromPayload(payload)).thenReturn(iat);
+        when(jwtService.extractExpirationFromPayload(payload)).thenReturn(exp);
+    }
+
     private static final String CLIENT_ID = "1234";
 
     private Payload givenValidClaimsUpToExpiration() {
