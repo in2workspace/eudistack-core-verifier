@@ -23,9 +23,10 @@ public record AuthenticatedSystem(
     /**
      * Letters, marks, digits, punctuation, symbols and spaces, with a letter or a digit at least (SEC-11). Unicode
      * takes for letters, marks or symbols some characters that cannot be seen: fillers, variation selectors and
-     * two blank hieroglyphs.
+     * two blank hieroglyphs. No more than four marks in a row: more are piled on the letter and drawn over the
+     * lines above and below it.
      */
-    private static final Pattern PLAIN_TEXT = Pattern.compile("(?=.{0,255}[\\p{L}\\p{N}])"
+    private static final Pattern PLAIN_TEXT = Pattern.compile("(?=.{0,255}[\\p{L}\\p{N}])(?!.*\\p{M}{5})"
             + "[\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}\\p{Zs}&&[^\\u034F\\u115F\\u1160\\u17B4\\u17B5\\u180B-\\u180D\\u180F"
             + "\\u2800\\u3164\\uFE00-\\uFE0F\\uFFA0\\x{13441}\\x{13442}\\x{E0100}-\\x{E01EF}]]{1,256}");
 

@@ -130,6 +130,9 @@ class AuthenticatedSystemTest {
                 "\uD80D\uDC41",
                 "\uD80D\uDC42\uD80D\uDC41",
                 "a\uDB40\uDD00.example",
+                "a" + "\u0301".repeat(5) + ".example",
+                "a" + "\u0301".repeat(255),
+                "a" + "\u0301\u0302".repeat(127) + "\u0301",
                 "a".repeat(257));
     }
 
@@ -140,6 +143,8 @@ class AuthenticatedSystemTest {
                 "Δοκιμή",
                 "Pedidos\u00A0S.L.",
                 "Cafe\u0301",
+                "Việt Nam",
+                "á̂̃̄.example",
                 "東京",
                 "7",
                 "eyJ.example.com",
