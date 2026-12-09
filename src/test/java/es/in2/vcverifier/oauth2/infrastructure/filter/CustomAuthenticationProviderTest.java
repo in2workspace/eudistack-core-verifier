@@ -836,6 +836,31 @@ class CustomAuthenticationProviderTest {
     }
 
     @Test
+    void authenticate_unregisteredClientInMappedTenantWithMappedPowerDomain_auditsTheSystemUnderTheTenantName() {
+        setCurrentRequestTenant("dome-dev2");
+
+        OAuth2M2MAuditEvent auditEvent = auditOfAcceptedMachine("unregistered-machine-client", "DOME");
+
+        assertEquals("ACCEPT", auditEvent.getOutcome());
+        assertEquals("dome-dev2", auditEvent.getTenant());
+        assertEquals(new AuthenticatedSystem("unregistered-machine-client", "pedidos.example", "VATES-B12345678",
+                "urn:uuid:1", "learcredential.machine.w3c.3"), auditEvent.getAuthenticatedSystem());
+    }
+
+    @Test
+    void authenticate_unregisteredClientInMappedTenantWithOwnNamePowerDomain_auditsTheRejectionWithoutTheSystem() {
+        assertThrows(OAuth2AuthenticationException.class,
+                () -> authenticateUnregisteredMachineWithPowerDomain("dome-dev2", "DOME-DEV2"));
+
+        ArgumentCaptor<OAuth2M2MAuditEvent> auditCaptor = ArgumentCaptor.forClass(OAuth2M2MAuditEvent.class);
+        verify(oAuth2M2MAuditPort).publish(auditCaptor.capture());
+        OAuth2M2MAuditEvent auditEvent = auditCaptor.getValue();
+        assertEquals("REJECT", auditEvent.getOutcome());
+        assertEquals("tenant_mismatch", auditEvent.getReason());
+        assertNull(auditEvent.getAuthenticatedSystem());
+    }
+
+    @Test
     @DisplayName("authenticate_unregisteredClientInUnmappedTenantWithOtherPowerDomain_throwsInvalidClient")
     void authenticate_unregisteredClientInUnmappedTenantWithOtherPowerDomain_throwsInvalidClient() {
         OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
@@ -965,7 +990,11 @@ class CustomAuthenticationProviderTest {
     // --- Helper methods ---
 
     private OAuth2M2MAuditEvent auditOfAcceptedMachine(String clientId) {
-        ObjectNode vcJson = (ObjectNode) buildMachineCredentialWithPowerDomain("dome");
+        return auditOfAcceptedMachine(clientId, "dome");
+    }
+
+    private OAuth2M2MAuditEvent auditOfAcceptedMachine(String clientId, String powerDomain) {
+        ObjectNode vcJson = (ObjectNode) buildMachineCredentialWithPowerDomain(powerDomain);
         vcJson.put("id", "urn:uuid:1");
         ObjectNode mandate = (ObjectNode) vcJson.at("/credentialSubject/mandate");
         mandate.putObject("mandatee").put("domain", "pedidos.example");
