@@ -103,6 +103,10 @@ class CustomAuthenticationProviderTest {
     private AuthenticationAuditPort authenticationAuditPort;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final es.in2.vcverifier.oauth2.domain.port.TenantPowerDomainPort tenantPowerDomainPort =
+            new es.in2.vcverifier.oauth2.infrastructure.adapter.TenantPowerDomainPropertiesAdapter(
+                    new es.in2.vcverifier.shared.config.properties.TenantPowerDomainsProperties(
+                            java.util.List.of("dome-dev2=DOME")));
     private RegisteredClientRepository registeredClientRepository;
     private OAuth2AuthorizationService oAuth2AuthorizationService;
 
@@ -132,7 +136,8 @@ class CustomAuthenticationProviderTest {
                 schemaProfileRegistry,
                 oAuth2M2MAuditPort,
                 authenticationAuditPort,
-                auditTrail
+                auditTrail,
+                tenantPowerDomainPort
         );
     }
 
@@ -599,7 +604,7 @@ class CustomAuthenticationProviderTest {
         provider = new CustomAuthenticationProvider(
                 registeredClientRepository, backendConfig, objectMapper,
                 cacheStoreForRefreshTokenData, oAuth2AuthorizationService, tokenGenerationWorkflow, schemaProfileRegistry,
-                oAuth2M2MAuditPort, authenticationAuditPort, auditTrail);
+                oAuth2M2MAuditPort, authenticationAuditPort, auditTrail, tenantPowerDomainPort);
 
         JsonNode vcJson = buildMachineCredentialV1();
         when(backendConfig.getUrl()).thenReturn("https://verifier.example.com");
@@ -803,6 +808,62 @@ class CustomAuthenticationProviderTest {
         assertEquals("REJECT", auditEvent.getOutcome());
         assertEquals("tenant_mismatch", auditEvent.getReason());
         assertNull(auditEvent.getAuthenticatedSystem());
+    }
+
+    private Authentication authenticateUnregisteredMachineWithPowerDomain(String requestTenant, String powerDomain) {
+        setCurrentRequestTenant(requestTenant);
+        JsonNode vcJson = buildMachineCredentialWithPowerDomain(powerDomain);
+        Map<String, Object> additionalParams = new HashMap<>();
+        additionalParams.put(OAuth2ParameterNames.CLIENT_ID, "unregistered-machine-client");
+        additionalParams.put("vc", objectMapper.convertValue(vcJson, Map.class));
+        return provider.authenticate(new OAuth2ClientCredentialsAuthenticationToken(
+                mock(Authentication.class), null, additionalParams));
+    }
+
+    @Test
+    @DisplayName("authenticate_unregisteredClientInMappedTenantWithMappedPowerDomain_successKeepsTenantClaim")
+    void authenticate_unregisteredClientInMappedTenantWithMappedPowerDomain_successKeepsTenantClaim() {
+        when(backendConfig.getUrl()).thenReturn("https://verifier.example.com");
+        when(tokenGenerationWorkflow.issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), eq("dome-dev2")))
+                .thenReturn(new TokenGenerationWorkflow.Result(
+                        "signed-access-jwt", Instant.now(), Instant.now().plusSeconds(3600),
+                        null, null, "machine learcredential", "did:key:zDnaeMachine123", null));
+
+        Authentication result = authenticateUnregisteredMachineWithPowerDomain("dome-dev2", "DOME");
+
+        assertInstanceOf(OAuth2AccessTokenAuthenticationToken.class, result);
+        verify(tokenGenerationWorkflow).issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), eq("dome-dev2"));
+    }
+
+    @Test
+    @DisplayName("authenticate_unregisteredClientInUnmappedTenantWithOtherPowerDomain_throwsInvalidClient")
+    void authenticate_unregisteredClientInUnmappedTenantWithOtherPowerDomain_throwsInvalidClient() {
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> authenticateUnregisteredMachineWithPowerDomain("acme", "DOME"));
+        assertEquals(OAuth2ErrorCodes.INVALID_CLIENT, exception.getError().getErrorCode());
+    }
+
+    @Test
+    @DisplayName("authenticate_unregisteredClientInMappedTenantWithOwnNamePowerDomain_throwsInvalidClient")
+    void authenticate_unregisteredClientInMappedTenantWithOwnNamePowerDomain_throwsInvalidClient() {
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> authenticateUnregisteredMachineWithPowerDomain("dome-dev2", "DOME-DEV2"));
+        assertEquals(OAuth2ErrorCodes.INVALID_CLIENT, exception.getError().getErrorCode());
+        verify(tokenGenerationWorkflow, never()).issueAccessToken(any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    @DisplayName("authenticate_unregisteredClientInUnmappedTenant_ownNamePowerDomainStillAccepted")
+    void authenticate_unregisteredClientInUnmappedTenant_ownNamePowerDomainStillAccepted() {
+        when(backendConfig.getUrl()).thenReturn("https://verifier.example.com");
+        when(tokenGenerationWorkflow.issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), eq("kpmg")))
+                .thenReturn(new TokenGenerationWorkflow.Result(
+                        "signed-access-jwt", Instant.now(), Instant.now().plusSeconds(3600),
+                        null, null, "machine learcredential", "did:key:zDnaeMachine123", null));
+
+        Authentication result = authenticateUnregisteredMachineWithPowerDomain("kpmg", "kpmg");
+
+        assertInstanceOf(OAuth2AccessTokenAuthenticationToken.class, result);
     }
 
     @Test

@@ -8,10 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
-### Changed (EUD-397, version 3.5.3)
+### Changed (EUD-397, version 3.6.1)
 
 - **Audit event `SystemAuthenticated` identifies the system**: in a `Success`, the actor keeps the `client_id` as its id and now carries what the verified attestation says of the system: the name (`mandatee.domain`, otherwise `mandatee.serviceName`), the organization (`mandator.organizationIdentifier`) and the attestation id (`id`, otherwise `jti`). The details carry `attestation_type`. What the attestation does not have is left out, and `Denied` and `Failure` carry nothing of it. A text the audit trail cannot hold (over 256 characters, with control or invisible characters, or shaped like a token) counts as missing, so it does not stop the token. The catalogue does not change.
 - **The Verifier's own provider is the only one that handles `client_credentials`**: a refused machine gets `invalid_client`, and an internal failure `server_error`.
+
+### Added (version 3.6.0)
+
+- **Power domain per tenant for machines that are not pre-registered**: new setting `verifier.tenant-power-domains` (list of `<tenant>=<DOMAIN>` entries, empty by default; env `VERIFIER_TENANTPOWERDOMAINS`, comma separated, e.g. `VERIFIER_TENANTPOWERDOMAINS=dome-dev2=DOME`; the tenant is matched trimmed and case-insensitive, a malformed entry stops the startup). The `client_credentials` grant of an unregistered machine is accepted when one of its `mandate.power[].domain` equals the power domain of the request tenant. A tenant not listed keeps using its own name (current behaviour), and a mapping to `EUDISTACK` is ignored with a warning. The `tenant` claim of the token is still the tenant name, and pre-registered clients are unchanged. Example: `dome-dev2=DOME` makes `dome-dev2` accept credentials with domain `DOME` and refuse `DOME-DEV2`.
 
 ### Added (EUD-244, version 3.5.0)
 

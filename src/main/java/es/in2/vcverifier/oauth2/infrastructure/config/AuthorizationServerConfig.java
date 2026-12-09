@@ -14,6 +14,7 @@ import es.in2.vcverifier.oauth2.application.workflow.TokenGenerationWorkflow;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationCodeData;
 import es.in2.vcverifier.oauth2.domain.model.RefreshTokenDataCache;
 import es.in2.vcverifier.oauth2.domain.port.OAuth2M2MAuditPort;
+import es.in2.vcverifier.oauth2.domain.port.TenantPowerDomainPort;
 import es.in2.vcverifier.oauth2.infrastructure.filter.CustomAuthenticationProvider;
 import es.in2.vcverifier.oauth2.infrastructure.filter.CustomAuthorizationRequestConverter;
 import es.in2.vcverifier.oauth2.infrastructure.filter.CustomErrorResponseHandler;
@@ -90,6 +91,7 @@ public class AuthorizationServerConfig {
     private final SsoSessionLogoutHandler ssoSessionLogoutHandler;
     private final SsoSessionLogoutFailureHandler ssoSessionLogoutFailureHandler;
     private final OAuth2M2MAuditPort oAuth2M2MAuditPort;
+    private final TenantPowerDomainPort tenantPowerDomainPort;
     private final AuthenticationAuditPort authenticationAuditPort;
     private final AuditTrailPort auditTrailPort;
     private final SsoBrowserBindingCookie ssoBrowserBindingCookie;
@@ -134,7 +136,7 @@ public class AuthorizationServerConfig {
                 .tokenEndpoint(tokenEndpoint ->
                         tokenEndpoint
                                 .accessTokenRequestConverter(new CustomTokenRequestConverter(clientCredentialsValidationWorkflow, cacheStoreForAuthorizationCodeData, refreshTokenDataCacheCacheStore, oAuth2M2MAuditPort))
-                                .authenticationProvider(new CustomAuthenticationProvider(registeredClientRepository,backendConfig,objectMapper, refreshTokenDataCacheCacheStore, oAuth2AuthorizationService, tokenGenerationWorkflow, schemaProfileRegistry, oAuth2M2MAuditPort, authenticationAuditPort, auditTrailPort))
+                                .authenticationProvider(new CustomAuthenticationProvider(registeredClientRepository,backendConfig,objectMapper, refreshTokenDataCacheCacheStore, oAuth2AuthorizationService, tokenGenerationWorkflow, schemaProfileRegistry, oAuth2M2MAuditPort, authenticationAuditPort, auditTrailPort, tenantPowerDomainPort))
                                 // Our provider is the only one that handles refresh_token and client_credentials: it
                                 // carries the VC-derived claims, the tenant scoping, the rotation of the refresh tokens
                                 // (also registered in OAuth2AuthorizationService, for RP-Initiated Logout's id_token_hint
