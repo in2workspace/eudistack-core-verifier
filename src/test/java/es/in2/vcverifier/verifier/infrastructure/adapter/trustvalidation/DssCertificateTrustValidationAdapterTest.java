@@ -16,6 +16,8 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
@@ -41,11 +43,7 @@ class DssCertificateTrustValidationAdapterTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Instant NOW = Instant.parse("2026-10-22T12:00:00Z");
-    private static final String PASSED_WITH_QSCD = """
-            {"simpleCertificateReport":{"Certificate":{"Indication":"PASSED","SubIndication":null,
-            "qualificationAtValidation":"QC for eSig with QSCD"}},
-            "diagnosticData":{"TrustedList":[{"LastLoading":"2026-10-22T11:00:00Z"}]}}
-            """;
+    private static final String PASSED_WITH_QSCD = passed("QC for eSig with QSCD");
 
     private HttpServer server;
     private final AtomicReference<String> receivedBody = new AtomicReference<>();
@@ -110,8 +108,20 @@ class DssCertificateTrustValidationAdapterTest {
         assertThat(request.path("tokenExtractionStrategy").asText()).isEqualTo("NONE");
     }
 
+    @ParameterizedTest
+    @CsvSource({"QC for eSig with QSCD, HIGH, hwk", "QC for eSig, SUBSTANTIAL, swk"})
+    void validate_signatureCertificateWithOrganizationIdentifier_isTrustedWithItsLevel(
+            String qualification, AssuranceLevel level, String method) throws Exception {
+        responseBody = passed(qualification);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true), List.of()))
+                .isEqualTo(new CertificateTrust.Trusted(level, List.of(method)));
+    }
+
     @Test
-    void validate_certificateWithOrganizationIdentifier_isNotANaturalPerson() throws Exception {
+    void validate_sealWithOrganizationIdentifier_isNotANaturalPerson() throws Exception {
+        responseBody = passed("QC for eSeal with QSCD");
+
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true), List.of()))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
     }
@@ -184,6 +194,14 @@ class DssCertificateTrustValidationAdapterTest {
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/dss/";
         return new DssCertificateTrustValidationAdapter(HttpClient.newHttpClient(), MAPPER,
                 new TrustValidationProperties(url, timeout, null), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static String passed(String qualification) {
+        return """
+                {"simpleCertificateReport":{"Certificate":{"Indication":"PASSED","SubIndication":null,
+                "qualificationAtValidation":"%s"}},
+                "diagnosticData":{"TrustedList":[{"LastLoading":"2026-10-22T11:00:00Z"}]}}
+                """.formatted(qualification);
     }
 
     private static X509Certificate certificate(boolean withOrganizationIdentifier) throws Exception {

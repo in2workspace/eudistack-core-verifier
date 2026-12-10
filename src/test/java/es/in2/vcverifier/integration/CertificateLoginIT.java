@@ -237,9 +237,25 @@ class CertificateLoginIT {
     }
 
     @Test
-    void representativeCertificate_isRejectedAsNotANaturalPerson() throws Exception {
-        X509Certificate certificate = DSS.answer(
+    void representativeCertificate_logsInWithThePersonDataAndWithoutTheEntity() throws Exception {
+        X509Certificate personal = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        X509Certificate representative = DSS.answer(
                 TestCertificates.representative(PERSON, "VATES-Q0000000J"), DssStub.QC);
+
+        JsonNode personalToken = loginAndExchange(personal, "openid profile " + NUMBER_SCOPE);
+        JsonNode representativeToken = loginAndExchange(representative, "openid profile " + NUMBER_SCOPE);
+
+        assertThat(representativeToken.path("acr").asText()).isEqualTo(SUBSTANTIAL);
+        assertThat(representativeToken.path("amr")).hasToString("[\"swk\"]");
+        for (String claim : List.of("sub", "given_name", "family_name", "name", "email", NUMBER_SCOPE)) {
+            assertThat(representativeToken.path(claim)).as(claim).isEqualTo(personalToken.path(claim));
+        }
+        assertThat(representativeToken.toString()).doesNotContain("VATES-Q0000000J", "ENTIDAD DE PRUEBAS");
+    }
+
+    @Test
+    void qualifiedSeal_isRejectedAsNotANaturalPerson() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.seal("VATES-Q0000000J"), DssStub.QC_FOR_SEAL);
 
         assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
                 403, "certificate_not_natural_person");
