@@ -19,6 +19,8 @@ public interface JWTService {
 
     long extractExpirationFromPayload(Payload payload);
 
+    long extractIssuedAtFromPayload(Payload payload);
+
     Object extractVCFromPayload(Payload payload);
 
     String issueJWTwithOI4VPType(String s);

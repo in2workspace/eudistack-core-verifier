@@ -1,10 +1,12 @@
 package es.in2.vcverifier.oauth2.infrastructure.adapter;
 
 import es.in2.vcverifier.oauth2.domain.audit.SystemAuthenticationAuditEvents;
+import es.in2.vcverifier.oauth2.domain.model.AuthenticatedSystem;
 import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.oauth2.domain.port.OAuth2M2MAuditPort;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
 import es.in2.vcverifier.shared.domain.model.audit.AuditResult;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
 import es.in2.vcverifier.shared.infrastructure.audit.RejectionThrottle;
 import lombok.RequiredArgsConstructor;
@@ -57,8 +59,9 @@ public class OAuth2M2MAuditAdapter implements OAuth2M2MAuditPort {
     }
 
     /**
-     * The attestation was validated, so the system is who it says it is: it is the actor, in the tenant it was
-     * accepted for.
+     * The attestation was validated, so the system is who it says it is: it is the actor, with the data of its
+     * attestation, in the tenant it was accepted for. Without a tenant there is no context to open for it, so the
+     * entry stays in the one of the request.
      */
     private void stageAccepted(OAuth2M2MAuditEvent event, AuditEntry entry) {
         try {
@@ -66,7 +69,7 @@ public class OAuth2M2MAuditAdapter implements OAuth2M2MAuditPort {
                 auditTrail.stageInNewTransaction(entry);
                 return;
             }
-            auditTrail.asSystem(event.getTenant(), event.getClientId(), () -> {
+            auditTrail.asSystem(event.getTenant(), actorOf(event), () -> {
                 auditTrail.stageInNewTransaction(entry);
                 return null;
             });
@@ -74,6 +77,13 @@ public class OAuth2M2MAuditAdapter implements OAuth2M2MAuditPort {
             // Nothing of the event goes into the error: the adapter has already reported the failure.
             throw new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.SERVER_ERROR));
         }
+    }
+
+    private static SystemActor actorOf(OAuth2M2MAuditEvent event) {
+        AuthenticatedSystem system = event.getAuthenticatedSystem();
+        return system == null
+                ? new SystemActor(event.getClientId(), null, null, null)
+                : new SystemActor(event.getClientId(), system.name(), system.organization(), system.attestationId());
     }
 
 }
