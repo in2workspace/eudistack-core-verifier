@@ -23,7 +23,8 @@ spring:
     password: ${SPRING_FLYWAY_PASSWORD:}
     locations: classpath:db/tenant
     # A <slug>_verifier filled by the EUD-385 split already has the tables but no Flyway history: Flyway
-    # baselines it and runs V2 to V10, which are idempotent. The SDK migrator does not read baseline-version.
+    # baselines it at version 1 (the default baseline-version) and runs V2 to V10, which are idempotent. The SDK
+    # migrator applies these spring.flyway.* settings to every tenant schema (SDK 0.3.0).
     baseline-on-migrate: true
 
 # SEC-F8: Swagger UI disabled by default. Enable via env var in dev only.

@@ -30,8 +30,9 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>{@code eudistack_app_user} ({@code LOGIN NOINHERIT}), the pool user, which only reads business tables after
  *       {@code SET LOCAL ROLE "role_tenant_<slug>"};</li>
  *   <li>{@code public.tenant_registry} with every tenant the tests use, active;</li>
- *   <li>{@code public.audit_outbox} of the audit starter, writable by the tenant roles (the staging runs in the
- *       tenant transaction) and by the pool user (the dispatcher).</li>
+ *   <li>in the full build only, {@code public.audit_outbox} of the audit starter, writable by the tenant roles (the
+ *       staging runs in the tenant transaction) and by the pool user (the dispatcher). Its script comes in the
+ *       starter jar, which the public build does not have (DT-002 AD-12).</li>
  * </ul>
  * The SDK migrator creates and migrates {@code <slug>_verifier} for each of them here, once, and again (a no-op)
  * when a Spring context starts.
@@ -59,6 +60,8 @@ public final class TenancyTestDatabase {
     private static final PostgreSQLContainer<?> CONTAINER = new PostgreSQLContainer<>("postgres:16-alpine")
             .withCommand("postgres", "-c", "max_connections=400");
     private static final Map<String, JdbcTemplate> ADMIN = new ConcurrentHashMap<>();
+    private static final ClassPathResource AUDIT_OUTBOX_SCRIPT =
+            new ClassPathResource("db/audit-outbox/V1__public_audit_outbox.sql");
 
     static {
         CONTAINER.start();
@@ -71,15 +74,17 @@ public final class TenancyTestDatabase {
                 CREATE TABLE public.tenant_registry (schema_name TEXT PRIMARY KEY, status TEXT NOT NULL);
                 GRANT SELECT ON public.tenant_registry TO eudistack_app_user, eudistack_flyway_user;
                 """.formatted(CONTAINER.getDatabaseName(), FLYWAY_PASSWORD, APP_PASSWORD));
-        try (Connection connection = superuserConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/audit-outbox/V1__public_audit_outbox.sql"));
-        } catch (SQLException e) {
-            throw new IllegalStateException(e);
+        if (AUDIT_OUTBOX_SCRIPT.exists()) {
+            try (Connection connection = superuserConnection()) {
+                ScriptUtils.executeSqlScript(connection, AUDIT_OUTBOX_SCRIPT);
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+            superuser("""
+                    ALTER TABLE public.audit_outbox OWNER TO eudistack_flyway_user;
+                    GRANT SELECT, INSERT, UPDATE, DELETE ON public.audit_outbox TO eudistack_app_user;
+                    """);
         }
-        superuser("""
-                ALTER TABLE public.audit_outbox OWNER TO eudistack_flyway_user;
-                GRANT SELECT, INSERT, UPDATE, DELETE ON public.audit_outbox TO eudistack_app_user;
-                """);
         TENANTS.forEach(TenancyTestDatabase::tenant);
         migrate();
     }
@@ -178,10 +183,12 @@ public final class TenancyTestDatabase {
         superuser("""
                 CREATE ROLE "%1$s" NOLOGIN;
                 GRANT USAGE ON SCHEMA public TO "%1$s";
-                GRANT INSERT ON public.audit_outbox TO "%1$s";
                 GRANT "%1$s" TO eudistack_app_user;
                 INSERT INTO public.tenant_registry (schema_name, status) VALUES ('%2$s', 'active');
                 """.formatted(role, slug));
+        if (AUDIT_OUTBOX_SCRIPT.exists()) {
+            superuser("GRANT INSERT ON public.audit_outbox TO \"" + role + "\"");
+        }
     }
 
     /** What the Verifier does at start: db/tenant into every {@code <slug>_verifier}, then the tenant grants. */
@@ -194,6 +201,31 @@ public final class TenancyTestDatabase {
         flyway.setBaselineOnMigrate(true);
         try {
             new TenantSchemaFlywayMigrator(flyway, TENANCY).run(null);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The JDBC URL of another database of the same server, for a test that needs its own tenant registry. */
+    public static String jdbcUrl(String database) {
+        String url = CONTAINER.getJdbcUrl();
+        int query = url.indexOf('?');
+        String base = query < 0 ? url : url.substring(0, query);
+        return base.substring(0, base.lastIndexOf('/') + 1) + database + (query < 0 ? "" : url.substring(query));
+    }
+
+    /** A superuser {@code JdbcTemplate} on another database of the same server. */
+    public static JdbcTemplate superuserJdbc(String database) {
+        return new JdbcTemplate(new DriverManagerDataSource(
+                jdbcUrl(database), CONTAINER.getUsername(), CONTAINER.getPassword()));
+    }
+
+    /** Runs SQL as superuser on another database of the same server. */
+    public static void superuser(String database, String sql) {
+        try (Connection connection = DriverManager.getConnection(
+                jdbcUrl(database), CONTAINER.getUsername(), CONTAINER.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute(sql);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
