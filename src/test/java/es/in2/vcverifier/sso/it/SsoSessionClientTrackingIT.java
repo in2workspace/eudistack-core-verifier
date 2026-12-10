@@ -1,5 +1,7 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
+import es.in2.vcverifier.support.WithTenant;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationContext;
@@ -21,15 +23,11 @@ import es.in2.vcverifier.sso.infrastructure.crypto.AesGcmSsoCredentialCipherAdap
 import es.in2.vcverifier.sso.infrastructure.persistence.SsoSessionJdbcRepository;
 import es.in2.vcverifier.verifier.application.workflow.ReuseSsoSessionWorkflow;
 import es.in2.vcverifier.verifier.domain.service.AuthorizationResponseProcessorService;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.io.PrintWriter;
@@ -47,6 +45,7 @@ import java.util.logging.Logger;
 
 import static es.in2.vcverifier.sso.SsoTestAuthentications.credential;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -64,65 +63,22 @@ import static org.mockito.Mockito.when;
  * en vez de mocks del {@link DataSource}, evitando el arranque completo del contexto Spring
  * (innecesario para esta verificación de persistencia).
  */
-@Testcontainers
+@WithTenant("tenant-a")
 class SsoSessionClientTrackingIT {
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
     private static DataSource dataSource;
 
     @BeforeAll
     static void startContainerAndCreateSchema() throws SQLException {
-        dataSource = new DriverManagerDataSource(
-                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-
-        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session (
-                    id             TEXT        PRIMARY KEY,
-                    tenant         TEXT        NOT NULL,
-                    holder_hash    TEXT        NOT NULL,
-                    established_at TIMESTAMPTZ NOT NULL,
-                    expires_at     TIMESTAMPTZ NOT NULL,
-                    last_used_at   TIMESTAMPTZ NOT NULL,
-                    state          VARCHAR(32) NOT NULL,
-                    credential_snapshot BYTEA,
-                    auth_method    VARCHAR(16) NOT NULL DEFAULT 'wallet',
-                    acr            TEXT,
-                    amr            TEXT[],
-                    certificate_not_after TIMESTAMPTZ
-                )
-                """);
-            // Mirrors V6__create_sso_session_client.sql
-            s.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session_client (
-                    session_id     TEXT NOT NULL REFERENCES sso_session(id) ON DELETE CASCADE,
-                    tenant         TEXT NOT NULL,
-                    client_id      TEXT NOT NULL,
-                    first_seen_at  TIMESTAMPTZ NOT NULL,
-                    last_used_at   TIMESTAMPTZ NOT NULL,
-                    PRIMARY KEY (session_id, client_id)
-                )
-                """);
-        }
+        dataSource = TenancyTestDatabase.dataSource();
     }
 
-    @AfterAll
-    static void stopContainer() {
-        postgres.stop();
-    }
 
     @BeforeEach
     void cleanTables() throws SQLException {
-        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE TABLE sso_session_client");
-            s.execute("TRUNCATE TABLE sso_session CASCADE");
-        }
+        TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session_client");
+        TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session CASCADE");
     }
 
     private SsoSessionJdbcRepository newRepository() {
@@ -176,14 +132,9 @@ class SsoSessionClientTrackingIT {
         repository.recordClientActivity(session.getId(), tenant, "client-a");
         repository.recordClientActivity(session.getId(), tenant, "client-a");
 
-        try (Connection c = dataSource.getConnection();
-             Statement s = c.createStatement()) {
-            var rs = s.executeQuery(
-                    "SELECT COUNT(*) FROM sso_session_client WHERE session_id = '"
-                            + session.getId().getValue() + "' AND client_id = 'client-a'");
-            rs.next();
-            assertThat(rs.getInt(1)).isEqualTo(1);
-        }
+        assertThat(TenancyTestDatabase.admin(tenant).queryForObject(
+                "SELECT COUNT(*) FROM sso_session_client WHERE session_id = ? AND client_id = 'client-a'",
+                Integer.class, session.getId().getValue())).isEqualTo(1);
     }
 
     @Test
@@ -194,11 +145,14 @@ class SsoSessionClientTrackingIT {
         repository.save(sessionTenantA);
         repository.recordClientActivity(sessionTenantA.getId(), "tenant-a", "client-a");
 
-        // Consultar con un tenant distinto al de la sesión no debe devolver el callee.
-        List<String> clientsForWrongTenant =
-                repository.findClientsBySession(sessionTenantA.getId(), "tenant-b");
+        // Consultar desde otro tenant no debe devolver el callee: tenant-b lee su propio esquema (EUD-386).
+        List<String> clientsForWrongTenant = TenancyTestDatabase.inTenant("tenant-b",
+                () -> repository.findClientsBySession(sessionTenantA.getId(), "tenant-b"));
 
         assertThat(clientsForWrongTenant).isEmpty();
+        // Y pedir otro tenant que el de la transacción falla en vez de leer el esquema equivocado.
+        assertThatThrownBy(() -> repository.findClientsBySession(sessionTenantA.getId(), "tenant-b"))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     // =========================================================
@@ -311,70 +265,11 @@ class SsoSessionClientTrackingIT {
 
         // El upsert va piggyback en un CompletableFuture.runAsync sin executor inyectable
         // (retrofit aditivo mínimo, Task 29) — se espera de forma acotada con Awaitility.
+        // Awaitility polls from its own thread: the assertion binds the tenant again.
         await().atMost(3, TimeUnit.SECONDS).untilAsserted(() ->
-                assertThat(repository.findClientsBySession(session.getId(), tenant))
+                assertThat(TenancyTestDatabase.inTenant(tenant,
+                        () -> repository.findClientsBySession(session.getId(), tenant)))
                         .contains(calleeClientId));
     }
 
-    /**
-     * {@link DataSource} mínimo sin pool de conexiones: suficiente para este IT, que no
-     * ejercita concurrencia real de conexiones (cada método abre/cierra la suya, igual que
-     * {@link SsoSessionJdbcRepository}).
-     */
-    private static final class DriverManagerDataSource implements DataSource {
-        private final String url;
-        private final String user;
-        private final String password;
-
-        private DriverManagerDataSource(String url, String user, String password) {
-            this.url = url;
-            this.user = user;
-            this.password = password;
-        }
-
-        @Override
-        public Connection getConnection() throws SQLException {
-            return DriverManager.getConnection(url, user, password);
-        }
-
-        @Override
-        public Connection getConnection(String username, String pwd) throws SQLException {
-            return DriverManager.getConnection(url, username, pwd);
-        }
-
-        @Override
-        public PrintWriter getLogWriter() {
-            return null;
-        }
-
-        @Override
-        public void setLogWriter(PrintWriter out) {
-            // not needed for tests
-        }
-
-        @Override
-        public void setLoginTimeout(int seconds) {
-            // not needed for tests
-        }
-
-        @Override
-        public int getLoginTimeout() {
-            return 0;
-        }
-
-        @Override
-        public Logger getParentLogger() {
-            return Logger.getLogger(getClass().getName());
-        }
-
-        @Override
-        public <T> T unwrap(Class<T> iface) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public boolean isWrapperFor(Class<?> iface) {
-            return false;
-        }
-    }
 }

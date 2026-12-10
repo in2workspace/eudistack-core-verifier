@@ -1,317 +1,79 @@
 package es.in2.vcverifier.shared.config;
 
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
+import com.eudistack.tenancy.EudistackTenancyProperties;
+import com.eudistack.tenancy.web.ActiveTenantRegistry;
+import com.eudistack.tenancy.web.TenantContext;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.slf4j.MDC;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
-import static es.in2.vcverifier.shared.config.TenantDomainFilter.TENANT_ATTRIBUTE;
-import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The Verifier addition to the SDK tenant filter (EUD-386). The tenant resolution itself (header, host, registry,
+ * 400/404/503) is tested in the SDK.
+ */
 class TenantDomainFilterTest {
 
-    private TenantDomainFilter filter;
-    private HttpServletRequest request;
-    private HttpServletResponse response;
-    private FilterChain chain;
+    private static final String SECURE_HOST = "secure.127.0.0.1.nip.io";
 
-    @BeforeEach
-    void setUp() {
-        filter = new TenantDomainFilter();
-        request = mock(HttpServletRequest.class);
-        response = mock(HttpServletResponse.class);
-        chain = mock(FilterChain.class);
+    private final ActiveTenantRegistry registry = slug -> Set.of("sandbox", "cgcom").contains(slug);
+    private final TenantDomainFilter filter = new TenantDomainFilter(
+            new EudistackTenancyProperties("_verifier", null, null, true, null), registry);
+
+    @Test
+    void doFilter_corsPreflightOnTheSecureHost_ReachesTheChainWithoutTenant() throws Exception {
+        MockHttpServletRequest request = request(SECURE_HOST, "OPTIONS");
+        request.addHeader(HttpHeaders.ORIGIN, "https://sandbox.127.0.0.1.nip.io");
+        request.addHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST");
+        AtomicReference<Boolean> reached = new AtomicReference<>(false);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, (req, res) -> reached.set(true));
+
+        assertThat(reached.get()).isTrue();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(TenantDomainFilter.getCurrentTenant(request)).isNull();
     }
 
-    // ──────────────────────────────────────────────────────────
-    // Hostname subdomain extraction (primary path)
-    // ──────────────────────────────────────────────────────────
+    @Test
+    void doFilter_certificatePostWithTenantHeader_BindsTheTenant() throws Exception {
+        MockHttpServletRequest request = request(SECURE_HOST, "POST");
+        request.addHeader("X-Tenant", "cgcom");
+        AtomicReference<String> bound = new AtomicReference<>();
 
-    @Nested
-    class HostnameSubdomain {
+        filter.doFilter(request, new MockHttpServletResponse(),
+                (req, res) -> bound.set(TenantContext.current().orElse(null)));
 
-        @Test
-        void doFilterInternal_standardSubdomain_setsTenantAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("kpmg.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "kpmg");
-            verify(chain).doFilter(request, response);
-        }
-
-        @Test
-        void doFilterInternal_nipIoSubdomain_setsTenantAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("dome.127.0.0.1.nip.io");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "dome");
-        }
-
-        @Test
-        void doFilterInternal_subdomain_lowercaseNormalized() throws Exception {
-            when(request.getServerName()).thenReturn("KPMG.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "kpmg");
-        }
-
-        @Test
-        void doFilterInternal_subdomainWithHyphenAndDigits_setsTenantAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("my-tenant-123.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "my-tenant-123");
-        }
-
-        @Test
-        void doFilterInternal_hostnameWithNoDot_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
-
-        @Test
-        void doFilterInternal_hostnameStartsWithDot_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn(".eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
-
-        @Test
-        void doFilterInternal_invalidSubdomainWithSpaces_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("invalid tenant.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
-
-        @Test
-        void doFilterInternal_nullHostname_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn(null);
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
-
-        @Test
-        void doFilterInternal_blankHostname_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("   ");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
+        assertThat(bound.get()).isEqualTo("cgcom");
+        assertThat(TenantDomainFilter.getCurrentTenant(request)).isEqualTo("cgcom");
     }
 
-    // ──────────────────────────────────────────────────────────
-    // X-Tenant header fallback (new path)
-    // ──────────────────────────────────────────────────────────
+    @Test
+    void doFilter_optionsWithoutPreflightHeaders_IsFiltered() throws Exception {
+        MockHttpServletRequest request = request(SECURE_HOST, "OPTIONS");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<Boolean> reached = new AtomicReference<>(false);
 
-    @Nested
-    class XTenantHeaderFallback {
+        filter.doFilter(request, response, (req, res) -> reached.set(true));
 
-        @Test
-        void doFilterInternal_noSubdomainValidHeader_setsTenantFromHeader() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn("dome");
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "dome");
-        }
-
-        @Test
-        void doFilterInternal_header_lowercaseNormalized() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn("DOME");
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "dome");
-        }
-
-        @Test
-        void doFilterInternal_headerWithHyphenAndDigits_setsTenantAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn("my-tenant-99");
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "my-tenant-99");
-        }
-
-        @Test
-        void doFilterInternal_nullHeader_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
-
-        @Test
-        void doFilterInternal_blankHeader_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn("   ");
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
-
-        @ParameterizedTest
-        @ValueSource(strings = {"invalid tenant", "tenant!", "ten@ant", "ten/ant"})
-        void doFilterInternal_invalidHeaderFormat_doesNotSetAttribute(String headerValue) throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(headerValue);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
+        assertThat(reached.get()).isFalse();
+        assertThat(response.getStatus()).isEqualTo(404);
     }
 
-    // ──────────────────────────────────────────────────────────
-    // Priority: X-Tenant header takes precedence over subdomain
-    // ──────────────────────────────────────────────────────────
-
-    @Nested
-    class Priority {
-
-        @Test
-        void doFilterInternal_bothSubdomainAndHeader_headerWins() throws Exception {
-            when(request.getServerName()).thenReturn("kpmg.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn("other");
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "other");
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), eq("kpmg"));
-            verify(chain).doFilter(request, response);
-        }
-
-        @Test
-        void doFilterInternal_invalidSubdomainValidHeader_usesHeader() throws Exception {
-            when(request.getServerName()).thenReturn("invalid tenant.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn("dome");
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request).setAttribute(TENANT_ATTRIBUTE, "dome");
-        }
-
-        @Test
-        void doFilterInternal_noSubdomainNoHeader_doesNotSetAttribute() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            filter.doFilterInternal(request, response, chain);
-
-            verify(request, never()).setAttribute(eq(TENANT_ATTRIBUTE), any());
-        }
+    @Test
+    void getCurrentTenant_NoAttribute_ReturnsNull() {
+        assertThat(TenantDomainFilter.getCurrentTenant(new MockHttpServletRequest())).isNull();
     }
 
-    // ──────────────────────────────────────────────────────────
-    // MDC lifecycle
-    // ──────────────────────────────────────────────────────────
-
-    @Nested
-    class MdcLifecycle {
-
-        @Test
-        void doFilterInternal_tenantResolved_mdcSetDuringChainAndClearedAfter() throws Exception {
-            when(request.getServerName()).thenReturn("dome.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            doAnswer(invocation -> {
-                assertEquals("dome", MDC.get("tenantDomain"));
-                return null;
-            }).when(chain).doFilter(request, response);
-
-            filter.doFilterInternal(request, response, chain);
-
-            assertNull(MDC.get("tenantDomain"));
-        }
-
-        @Test
-        void doFilterInternal_mdcClearedEvenIfChainThrows() throws Exception {
-            when(request.getServerName()).thenReturn("dome.eudistack.net");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-            doThrow(new RuntimeException("chain failure")).when(chain).doFilter(request, response);
-
-            assertThrows(RuntimeException.class,
-                    () -> filter.doFilterInternal(request, response, chain));
-
-            assertNull(MDC.get("tenantDomain"));
-        }
-
-        @Test
-        void doFilterInternal_noTenantResolved_mdcNotSet() throws Exception {
-            when(request.getServerName()).thenReturn("localhost");
-            when(request.getHeader(X_TENANT_HEADER)).thenReturn(null);
-
-            doAnswer(invocation -> {
-                assertNull(MDC.get("tenantDomain"));
-                return null;
-            }).when(chain).doFilter(request, response);
-
-            filter.doFilterInternal(request, response, chain);
-        }
-    }
-
-    // ──────────────────────────────────────────────────────────
-    // getCurrentTenant helper
-    // ──────────────────────────────────────────────────────────
-
-    @Nested
-    class GetCurrentTenant {
-
-        @Test
-        void getCurrentTenant_attributePresent_returnsTenant() {
-            when(request.getAttribute(TENANT_ATTRIBUTE)).thenReturn("dome");
-
-            assertEquals("dome", TenantDomainFilter.getCurrentTenant(request));
-        }
-
-        @Test
-        void getCurrentTenant_attributeAbsent_returnsNull() {
-            when(request.getAttribute(TENANT_ATTRIBUTE)).thenReturn(null);
-
-            assertNull(TenantDomainFilter.getCurrentTenant(request));
-        }
-
-        @Test
-        void getCurrentTenant_attributeNotString_returnsNull() {
-            when(request.getAttribute(TENANT_ATTRIBUTE)).thenReturn(42);
-
-            assertNull(TenantDomainFilter.getCurrentTenant(request));
-        }
+    private static MockHttpServletRequest request(String host, String method) {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, "/verifier/api/login/certificate");
+        request.setContextPath("/verifier");
+        request.setServerName(host);
+        return request;
     }
 }

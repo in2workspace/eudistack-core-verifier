@@ -1,5 +1,7 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
+import es.in2.vcverifier.support.WithTenant;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.oauth2.infrastructure.filter.CustomErrorResponseHandler;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
@@ -14,12 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -32,29 +29,14 @@ import static org.assertj.core.api.Assertions.assertThat;
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @ActiveProfiles("test")
+@WithTenant("tenant-a")
 class SsoSessionSupersedeBrowserSessionIT {
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    /** Superuser on tenant-a_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin("tenant-a");
 
     @Autowired
     private SsoSessionJdbcRepository sessionRepository;
@@ -87,7 +69,7 @@ class SsoSessionSupersedeBrowserSessionIT {
 
         sessionRepository.supersedeActive("tenant-a", "holder-b", otherTenantSession);
 
-        assertThat(state(otherTenantSession)).isEqualTo("ACTIVE");
+        assertThat(state("tenant-b", otherTenantSession)).isEqualTo("ACTIVE");
     }
 
     @Test
@@ -104,14 +86,19 @@ class SsoSessionSupersedeBrowserSessionIT {
     private String insertActive(String tenant, String holderHash) {
         String id = UUID.randomUUID().toString();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        jdbcTemplate.update("""
-                INSERT INTO sso_session (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
-                """, id, tenant, holderHash, now, now.plusHours(8), now);
+        TenancyTestDatabase.admin(tenant).update("""
+                INSERT INTO sso_session (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE')
+                """, id, holderHash, now, now.plusHours(8), now);
         return id;
     }
 
     private String state(String id) {
-        return jdbcTemplate.queryForObject("SELECT state FROM sso_session WHERE id = ?", String.class, id);
+        return state("tenant-a", id);
+    }
+
+    private String state(String tenant, String id) {
+        return TenancyTestDatabase.admin(tenant)
+                .queryForObject("SELECT state FROM sso_session WHERE id = ?", String.class, id);
     }
 }

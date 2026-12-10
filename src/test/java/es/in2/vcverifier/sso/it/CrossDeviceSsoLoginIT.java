@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationCodeData;
@@ -41,17 +42,12 @@ import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -103,7 +99,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(TestClientConfig.class)
@@ -123,28 +118,14 @@ class CrossDeviceSsoLoginIT {
     private static final String VP_TOKEN_B64 = Base64.getEncoder().encodeToString(
             "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0LWhvbGRlciJ9.fakesig".getBytes(StandardCharsets.UTF_8));
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
 
     /** Code issued per login state by the VP stub — what an attacker would try to redeem. */
     private final Map<String, String> issuedCodes = new ConcurrentHashMap<>();
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
     @Autowired private CacheStore<OAuth2AuthorizationRequest> cacheStoreForOAuth2AuthorizationRequest;
     @Autowired private CacheStore<AuthorizationCodeData> cacheStoreForAuthorizationCodeData;
     @Autowired private OAuth2AuthorizationService oAuth2AuthorizationService;
@@ -323,8 +304,8 @@ class CrossDeviceSsoLoginIT {
                         .param("code_verifier", CODE_VERIFIER))
                 .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(200));
         // ... no session was persisted, and the rejection is audited
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session WHERE tenant = ?",
-                Integer.class, TENANT)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session",
+                Integer.class)).isZero();
         verify(auditPort, atLeastOnce()).publish(argThat((SsoAuditEvent e) ->
                 e.getEventType() == SsoAuditEvent.EventType.SSO_ESTABLISH_FAILED
                         && expectedReason.equals(e.getReason())));
@@ -427,8 +408,8 @@ class CrossDeviceSsoLoginIT {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string("Location", startsWith(REDIRECT_URI + "?code=")))
                 .andExpect(cookie().doesNotExist(SSO_COOKIE));
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session WHERE tenant = ?",
-                Integer.class, TENANT)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session",
+                Integer.class)).isZero();
     }
 
     // =========================================================
@@ -453,8 +434,8 @@ class CrossDeviceSsoLoginIT {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string("Location", startsWith(REDIRECT_URI + "?code=")))
                 .andExpect(cookie().doesNotExist(SSO_COOKIE));
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session WHERE tenant = ?",
-                Integer.class, TENANT)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session",
+                Integer.class)).isZero();
     }
 
     // =========================================================

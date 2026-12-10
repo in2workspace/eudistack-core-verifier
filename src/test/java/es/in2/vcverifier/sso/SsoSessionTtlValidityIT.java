@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
@@ -32,14 +33,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -68,7 +64,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class SsoSessionTtlValidityIT {
@@ -84,22 +79,7 @@ class SsoSessionTtlValidityIT {
     // TESTCONTAINERS
     // =========================================================
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
 
     // =========================================================
     // SPRING BEANS
@@ -108,8 +88,8 @@ class SsoSessionTtlValidityIT {
     @Autowired
     private MockMvc mockMvc;
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
 
     @Autowired
     private SsoCredentialCipherPort credentialCipherPort;
@@ -147,17 +127,6 @@ class SsoSessionTtlValidityIT {
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session (
-                    id             TEXT        PRIMARY KEY,
-                    tenant         TEXT        NOT NULL,
-                    holder_hash    TEXT        NOT NULL,
-                    established_at TIMESTAMPTZ NOT NULL,
-                    expires_at     TIMESTAMPTZ NOT NULL,
-                    last_used_at   TIMESTAMPTZ NOT NULL,
-                    state          VARCHAR(32) NOT NULL
-                )
-                """);
         jdbcTemplate.execute("DELETE FROM sso_session");
 
         reset(auditPort);
@@ -299,10 +268,10 @@ class SsoSessionTtlValidityIT {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
+                    (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE')
                 """,
-                id, tenant, holderHash,
+                id, holderHash,
                 now.minusHours(9),
                 now.minusMinutes(5),    // expires_at en el pasado → SQL la excluye
                 now.minusHours(9)
@@ -316,10 +285,10 @@ class SsoSessionTtlValidityIT {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
+                    (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE')
                 """,
-                id, tenant, holderHash,
+                id, holderHash,
                 now.minusHours(1),
                 now.plusHours(7),       // expires_at futuro → SQL pasa
                 now.minusMinutes(35)    // idle = 35 min > IDLE_TTL (30 min)
@@ -342,10 +311,10 @@ class SsoSessionTtlValidityIT {
         byte[] credentialSnapshot = credentialCipherPort.encrypt(tenant, id, fakeCredential.toString());
         jdbcTemplate.update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+                    (id, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)
                 """,
-                id, tenant, holderHash,
+                id, holderHash,
                 established,
                 established.plusHours(8), // expiresAt calculado con el TTL original de 8h
                 now.minusMinutes(5),        // last_used_at: 5 min atrás (idle OK)

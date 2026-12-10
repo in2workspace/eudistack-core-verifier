@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
 import es.in2.vcverifier.shared.domain.util.Constants;
@@ -21,13 +22,8 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.List;
@@ -49,7 +45,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * de esta Story: sin error expuesto al RP, sin notificaciones Back-Channel Logout.
  */
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 class SingleLogoutLegacyIT {
@@ -58,25 +53,11 @@ class SingleLogoutLegacyIT {
     private static final String CLIENT_ID = "legacy-client";
     private static final String POST_LOGOUT_REDIRECT_URI = "https://legacy-client.example.com/logged-out";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
     @Autowired private OAuth2AuthorizationService authorizationService;
 
     @MockitoBean private RegisteredClientRepository registeredClientRepository;

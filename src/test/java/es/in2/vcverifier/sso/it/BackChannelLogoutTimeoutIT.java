@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import com.sun.net.httpserver.HttpServer;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.domain.model.TenantSsoConfig;
@@ -28,13 +29,8 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -67,7 +63,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * iniciador se mide y confirma en milisegundos.
  */
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 class BackChannelLogoutTimeoutIT {
@@ -78,25 +73,11 @@ class BackChannelLogoutTimeoutIT {
     // HTTP siempre agote su propio timeout antes de que el callee responda.
     private static final long CALLEE_HANG_MS = 7000L;
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
     @Autowired private OAuth2AuthorizationService authorizationService;
 
     @MockitoBean private RegisteredClientRepository registeredClientRepository;
@@ -241,10 +222,10 @@ class BackChannelLogoutTimeoutIT {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
+                    (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE')
                 """,
-                id, TENANT, "holder-" + id,
+                id, "holder-" + id,
                 now, now.plusHours(1), now);
         return id;
     }
@@ -252,10 +233,10 @@ class BackChannelLogoutTimeoutIT {
     private void insertSessionClient(String sessionId, String clientId) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
-                INSERT INTO sso_session_client (session_id, tenant, client_id, first_seen_at, last_used_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO sso_session_client (session_id, client_id, first_seen_at, last_used_at)
+                VALUES (?, ?, ?, ?)
                 """,
-                sessionId, TENANT, clientId, now, now);
+                sessionId, clientId, now, now);
     }
 
     private SsoAuditEvent argThatEventTypeOutcomeAndReason(

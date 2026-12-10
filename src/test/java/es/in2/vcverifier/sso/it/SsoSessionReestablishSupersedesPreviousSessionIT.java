@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
@@ -24,14 +25,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -47,7 +43,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc(addFilters = false)
 @Import(TimeConfig.class)
@@ -58,26 +53,11 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
             "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0LWhvbGRlciJ9.fakesig"
                     .getBytes(StandardCharsets.UTF_8));
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Autowired MockMvc mockMvc;
-    @Autowired JdbcTemplate jdbcTemplate;
+    /** Superuser on tenant-a_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin("tenant-a");
 
     @MockitoBean ClientRegistryProvider clientRegistryProvider;
     @MockitoBean RegisteredClientRepository registeredClientRepository;
@@ -98,17 +78,6 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
 
     @BeforeEach
     void clean() {
-        jdbcTemplate.execute("""
-            CREATE TABLE IF NOT EXISTS sso_session (
-                 id TEXT PRIMARY KEY,
-                 tenant TEXT NOT NULL,
-                 holder_hash TEXT NOT NULL,
-                 established_at TIMESTAMPTZ NOT NULL,
-                 expires_at TIMESTAMPTZ NOT NULL,
-                 last_used_at TIMESTAMPTZ NOT NULL,
-                 state VARCHAR(32) NOT NULL
-             )
-        """);
 
         jdbcTemplate.execute("DELETE FROM sso_session");
         reset(auditPort);
@@ -170,7 +139,7 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
                 .andExpect(status().is3xxRedirection());
 
         Integer firstCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant='tenant-a'",
+                "SELECT COUNT(*) FROM sso_session",
                 Integer.class
         );
 
@@ -193,14 +162,14 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
                 .andExpect(header().exists("Set-Cookie"));
 
         Integer total = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant='tenant-a'",
+                "SELECT COUNT(*) FROM sso_session",
                 Integer.class
         );
 
         assertThat(total).isEqualTo(2);
 
         Integer activeCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant='tenant-a' AND state='ACTIVE'",
+                "SELECT COUNT(*) FROM sso_session WHERE state='ACTIVE'",
                 Integer.class
         );
 

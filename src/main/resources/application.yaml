@@ -12,16 +12,19 @@ spring:
     username: ${SPRING_DATASOURCE_USERNAME:}
     password: ${SPRING_DATASOURCE_PASSWORD:}
   flyway:
-    # Enabled: Spring Boot's auto-configured flywayInitializer handles `public`
-    # schema migrations. TenantSchemaFlywayMigrator runs migrations for all
-    # tenant schemas separately using R2DBC credentials.
-    enabled: true
+    # Off: Spring Boot's own Flyway would migrate db/tenant into the default schema (the shared `verifier`
+    # schema in DEV and STG) and V10 would drop its tenant column while old tasks still read it. The SDK
+    # TenantSchemaFlywayMigrator migrates <slug>_verifier of every active tenant at start, with the Flyway
+    # user (eudistack_flyway_user), and grants role_tenant_<slug> on it (EUD-386).
+    enabled: false
     validate-migration-naming: true
     url: ${SPRING_FLYWAY_URL:jdbc:postgresql://localhost:5432/verifier}
+    user: ${SPRING_FLYWAY_USER:}
+    password: ${SPRING_FLYWAY_PASSWORD:}
     locations: classpath:db/tenant
-    default-schema: ${SPRING_FLYWAY_DEFAULT_SCHEMA:public}
+    # A <slug>_verifier filled by the EUD-385 split already has the tables but no Flyway history: Flyway
+    # baselines it and runs V2 to V10, which are idempotent. The SDK migrator does not read baseline-version.
     baseline-on-migrate: true
-    baseline-version: "0"
 
 # SEC-F8: Swagger UI disabled by default. Enable via env var in dev only.
 springdoc:
@@ -38,38 +41,34 @@ server:
     context-path: ${APP_CONTEXT_PATH:/verifier}
 
 logging:
-  # The console pattern (service name, traceId, spanId, tenant) and the PII masking live in logback-spring.xml
+  # The console line (service name, traceId, spanId, tenant) and the PII masking come from the SDK Logback base
+  # (eudistack-logback-base.xml), included by logback-spring.xml
   level:
     es.in2.vcverifier: INFO
     org.springframework.security: INFO
 
+# Tenancy by role (EUD-386, SDK eudistack-tenancy-web-starter): each tenant has its own <slug>_verifier schema;
+# every transaction runs SET LOCAL ROLE "role_tenant_<slug>" and SET LOCAL search_path to it. The tenant filter
+# answers 400 without a tenant, 404 for a tenant that is not active in public.tenant_registry and 503 if the
+# registry cannot be read; the operational and discovery paths of the SDK default stay outside the filter.
+eudistack:
+  tenancy:
+    schema-suffix: _verifier
+    # The SDK default plus the JWKS: one key for every tenant, no database, and the Issuer and the portal fetch it
+    # from inside the VPC (APP_VERIFIER_INTERNAL_URL, PORTAL_VERIFIER_INTERNAL_URL) without X-Tenant.
+    # Setting the list replaces the default, so it is repeated here.
+    exclude-paths:
+      - /health/**
+      - /info
+      - /prometheus
+      - /actuator/**
+      - /.well-known/**
+      - /oidc/jwks
+
 management:
-  # OTLP/gRPC export to the OTel Collector → OpenObserve. Exports default off:
-  # local runs and tests must not try to export.
-  otlp:
-    metrics:
-      export:
-        enabled: ${MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED:false}
-        url: ${OTEL_COLLECTOR_GRPC_URL:http://127.0.0.1:4317}
-        step: 5s
-        resource-attributes:
-          service.name: ${spring.application.name}
-    tracing:
-      transport: grpc
-      endpoint: ${OTEL_COLLECTOR_GRPC_URL:http://127.0.0.1:4317}
-      export:
-        enabled: ${MANAGEMENT_OTLP_TRACING_EXPORT_ENABLED:false}
-    logging:
-      # INFO and above only (threshold of the OTLP appender in logback-spring.xml)
-      endpoint: ${OTEL_COLLECTOR_GRPC_URL:http://127.0.0.1:4317}
-      transport: ${MANAGEMENT_OTLP_LOGGING_TRANSPORT:grpc}
-      export:
-        enabled: ${MANAGEMENT_OTLP_LOGGING_EXPORT_ENABLED:false}
-  tracing:
-    sampling:
-      probability: ${OTEL_SAMPLING_PROBABILITY:1.0}
-    propagation:
-      type: w3c
+  # The SDK observability starter (EUD-386) owns the OTLP gRPC export (OTEL_COLLECTOR_GRPC_URL and the
+  # MANAGEMENT_OTLP_{TRACING,METRICS,LOGGING}_EXPORT_ENABLED switches, off by default), the sampling,
+  # the w3c propagation and the platform meter defaults. Only what is specific to the Verifier stays here.
   endpoints:
     access:
       default: none
@@ -100,26 +99,10 @@ management:
       enabled: true
   metrics:
     enable:
-      all: true
       spring.security.filterchains: false
-      jvm.buffer: false
-      jvm.classes: false
-      jvm.compilation: false
-      jvm.gc.memory.promoted: false
-      jvm.gc.memory.allocated: false
-      jvm.gc.max.data.size: false
-      jvm.gc.live.data.size: false
-      jvm.gc.overhead: false
-      tasks.scheduled.execution.active: false
     distribution:
       percentiles-histogram:
         dome_verifier_dispatcher_duration_ms: true
-      percentiles:
-        http.server.requests: [0.5, 0.95, 0.99]
-      minimum-expected-value:
-        http.server.requests: 10ms
-      maximum-expected-value:
-        http.server.requests: 5s
 
 auditoria:
   source: verifier

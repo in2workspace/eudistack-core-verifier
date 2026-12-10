@@ -13,20 +13,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
+import static es.in2.vcverifier.support.TenancyTestDatabase.admin;
+import static es.in2.vcverifier.support.TenancyTestDatabase.inTenant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,33 +32,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @ActiveProfiles("test")
 class SsoSessionJdbcRepositoryRevokeIT {
 
     private static final String TENANT_A = "tenant-a";
     private static final String TENANT_B = "tenant-b";
+    private static final String EMPTY_TENANT = "tenant-1";
     private static final String BLOCK_DELETE_TRIGGER = "sso_session_block_delete";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
-
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private SsoSessionJdbcRepository sessionRepository;
@@ -78,19 +56,10 @@ class SsoSessionJdbcRepositoryRevokeIT {
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session (
-                    id            TEXT        PRIMARY KEY,
-                    tenant        TEXT        NOT NULL,
-                    holder_hash   TEXT        NOT NULL,
-                    established_at TIMESTAMPTZ NOT NULL,
-                    expires_at    TIMESTAMPTZ NOT NULL,
-                    last_used_at  TIMESTAMPTZ NOT NULL,
-                    state         VARCHAR(32) NOT NULL
-                )
-                """);
         dropBlockDeleteTrigger();
-        jdbcTemplate.execute("DELETE FROM sso_session");
+        for (String tenant : new String[] {TENANT_A, TENANT_B, EMPTY_TENANT}) {
+            admin(tenant).execute("DELETE FROM sso_session");
+        }
     }
 
     @Test
@@ -99,7 +68,7 @@ class SsoSessionJdbcRepositoryRevokeIT {
         seedSession(TENANT_A, "h2", "ACTIVE");
         seedSession(TENANT_A, "h3", "SUPERSEDED");
 
-        int revoked = sessionRepository.revokeAllByTenant(TENANT_A);
+        int revoked = revokeAll(TENANT_A);
 
         assertThat(revoked).isEqualTo(3);
         assertThat(countByTenant(TENANT_A)).isZero();
@@ -109,7 +78,7 @@ class SsoSessionJdbcRepositoryRevokeIT {
     void shouldReturnZero_whenTenantHasNoSessions() {
         seedSession(TENANT_B, "h1", "ACTIVE");
 
-        int revoked = sessionRepository.revokeAllByTenant("empty-tenant");
+        int revoked = revokeAll(EMPTY_TENANT);
 
         assertThat(revoked).isZero();
         assertThat(countByTenant(TENANT_B)).isEqualTo(1);
@@ -123,7 +92,7 @@ class SsoSessionJdbcRepositoryRevokeIT {
         seedSession(TENANT_B, "h2", "ACTIVE");
         seedSession(TENANT_B, "h3", "ACTIVE");
 
-        int revoked = sessionRepository.revokeAllByTenant(TENANT_A);
+        int revoked = revokeAll(TENANT_A);
 
         assertThat(revoked).isEqualTo(2);
         assertThat(countByTenant(TENANT_A)).isZero();
@@ -138,7 +107,7 @@ class SsoSessionJdbcRepositoryRevokeIT {
 
         installBlockDeleteTrigger();
         try {
-            assertThatThrownBy(() -> sessionRepository.revokeAllByTenant(TENANT_A))
+            assertThatThrownBy(() -> revokeAll(TENANT_A))
                     .isInstanceOf(SsoSessionRepositoryException.class);
 
             assertThat(countByTenant(TENANT_A)).isEqualTo(3);
@@ -149,39 +118,43 @@ class SsoSessionJdbcRepositoryRevokeIT {
 
     // --- helpers ---
 
+    /** As the revocation endpoint does: inside the tenant the filter bound (EUD-386). */
+    private int revokeAll(String tenant) {
+        return inTenant(tenant, () -> sessionRepository.revokeAllByTenant(tenant));
+    }
+
     private void seedSession(String tenant, String holderHash, String state) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        jdbcTemplate.update("""
+        admin(tenant).update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                UUID.randomUUID().toString(), tenant, holderHash,
+                UUID.randomUUID().toString(), holderHash,
                 now, now.plusHours(1), now, state);
     }
 
     private int countByTenant(String tenant) {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant = ?", Integer.class, tenant);
+        Integer count = admin(tenant).queryForObject("SELECT COUNT(*) FROM sso_session", Integer.class);
         return count == null ? 0 : count;
     }
 
     private void installBlockDeleteTrigger() {
-        jdbcTemplate.execute("""
+        admin(TENANT_A).execute("""
                 CREATE OR REPLACE FUNCTION sso_session_fail_on_delete() RETURNS trigger AS $$
                 BEGIN
                     RAISE EXCEPTION 'delete blocked for atomicity test';
                 END;
                 $$ LANGUAGE plpgsql
                 """);
-        jdbcTemplate.execute(
+        admin(TENANT_A).execute(
                 "CREATE TRIGGER " + BLOCK_DELETE_TRIGGER
                         + " BEFORE DELETE ON sso_session"
                         + " FOR EACH ROW EXECUTE FUNCTION sso_session_fail_on_delete()");
     }
 
     private void dropBlockDeleteTrigger() {
-        jdbcTemplate.execute(
+        admin(TENANT_A).execute(
                 "DROP TRIGGER IF EXISTS " + BLOCK_DELETE_TRIGGER + " ON sso_session");
     }
 }

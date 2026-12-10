@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
@@ -28,14 +29,9 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -54,7 +50,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc(addFilters = false)
 @Import(TimeConfig.class)
@@ -65,28 +60,10 @@ class EstablishSsoSessionIT {
             "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0LWhvbGRlciJ9.fakesig"
                     .getBytes(StandardCharsets.UTF_8));
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Autowired MockMvc mockMvc;
 
-    @Autowired
-    JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     ClientRegistryProvider clientRegistryProvider;
@@ -122,13 +99,6 @@ class EstablishSsoSessionIT {
         // binding cookie of CrossDeviceLoginTestSupport matching the hash returned below.
         when(hashingService.sha256(any())).thenReturn("hashed");
 
-        jdbcTemplate.execute("""
-        CREATE TABLE IF NOT EXISTS sso_session (
-            id SERIAL PRIMARY KEY,
-            tenant VARCHAR(255),
-            state VARCHAR(50)
-        )
-    """);
     }
 
     // =========================================================
@@ -260,8 +230,8 @@ class EstablishSsoSessionIT {
         assertThat(CrossDeviceLoginTestSupport.sseUrlFor(sseEmitterStore, "test-state"))
                 .startsWith(CrossDeviceLoginTestSupport.RP_REDIRECT_URI + "?code=");
 
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant='legacy-tenant'",
+        Integer count = TenancyTestDatabase.admin("legacy-tenant").queryForObject(
+                "SELECT COUNT(*) FROM sso_session",
                 Integer.class
         );
 
@@ -295,8 +265,8 @@ class EstablishSsoSessionIT {
         // -------------------------
         // DB ASSERT
         // -------------------------
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant='tenant-a'",
+        Integer count = TenancyTestDatabase.admin("tenant-a").queryForObject(
+                "SELECT COUNT(*) FROM sso_session",
                 Integer.class
         );
 

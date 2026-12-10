@@ -400,13 +400,19 @@ class CertificateLoginIT {
 
 
     @Test
-    void certificateLoginWithoutTenantHeader_isNotFoundWithoutCallingTheTrustValidation() throws Exception {
+    void certificateLoginWithoutTenantHeader_isRefusedByTheTenantFilterWithoutCallingTheTrustValidation()
+            throws Exception {
         X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
         Login login = openLogin("openid");
         int callsBefore = DSS.calls();
 
-        assertRejected(certificateLogin(login.state(), TestCertificates.header(certificate), null, null, Map.of()),
-                404, "login_not_found");
+        // EUD-386: without X-Tenant the SDK tenant filter takes the first label of the secure.* host, which is no
+        // active tenant, and answers its own 404 before the login is looked up (it was the login's
+        // 404 login_not_found when the Verifier's filter let the request through without a tenant).
+        MvcResult result = certificateLogin(login.state(), TestCertificates.header(certificate), null, null, Map.of());
+        assertThat(result.getResponse().getStatus()).isEqualTo(404);
+        assertThat(result.getResponse().getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("login_not_found");
         assertThat(DSS.calls()).isEqualTo(callsBefore);
     }
 

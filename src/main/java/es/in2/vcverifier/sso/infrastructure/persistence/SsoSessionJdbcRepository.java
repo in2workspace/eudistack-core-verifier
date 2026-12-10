@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.persistence;
 
+import com.eudistack.tenancy.web.TenantContext;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.shared.domain.model.LoginMethod;
 import es.in2.vcverifier.sso.domain.exception.SsoSessionRepositoryException;
@@ -28,11 +29,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static es.in2.vcverifier.shared.domain.util.LogSanitizer.rootCauseName;
 
+/**
+ * SSO sessions of the tenant of the current transaction (EUD-386). The SDK pool ({@code TenantAwareDataSource})
+ * runs {@code SET LOCAL ROLE "role_tenant_<slug>"} and {@code SET LOCAL search_path} to {@code <slug>_verifier} on
+ * the first statement of each transaction, so the schema itself isolates the tenants: no statement filters by a
+ * tenant column, which V10 drops.
+ *
+ * <p>The tenant the port receives must be the one bound in {@link TenantContext}: a call for another tenant, or
+ * without a bound tenant, fails before reaching the database instead of reading the wrong schema.
+ */
 @Repository
 @Slf4j
 public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
-
-    private static final String TENANT_PATTERN = "^[a-z0-9-]{1,64}$";
 
     private final DataSource dataSource;
     private final Clock clock;
@@ -53,10 +61,18 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
     // VALIDATION + CIRCUIT BREAKER
     // =========================================================
 
-    private void ensureTenantSafe(String tenant) {
-        if (tenant == null || !tenant.matches(TENANT_PATTERN)) {
-            throw new IllegalArgumentException("Invalid tenant identifier: " + tenant);
+    /**
+     * The tenant of the current transaction, checked against the one the caller names.
+     *
+     * @throws IllegalStateException if no tenant is bound, or the bound one is another
+     */
+    private static String transactionTenant(String requested) {
+        String bound = TenantContext.current().orElseThrow(() ->
+                new IllegalStateException("No tenant bound: SSO sessions are only read or written inside a tenant"));
+        if (requested != null && !requested.equals(bound)) {
+            throw new IllegalStateException("The requested tenant is not the tenant of the transaction");
         }
+        return bound;
     }
 
     private void checkCircuit() {
@@ -107,18 +123,9 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
     // statement runs. Every method below must run its business statement inside the same
     // transaction as this call.
     //
-    // Tenant isolation is enforced entirely by the `WHERE tenant = ?` filter already present
-    // in every query below (see NFR-S-149/H-10) — this class does NOT switch `search_path`
-    // per tenant. A prior version did (`SET LOCAL search_path = "<tenant>", public`), on the
-    // assumption that each tenant gets its own Postgres schema. That assumption only holds
-    // locally (Flyway targets `public` there, always in the effective search_path). In DEV/
-    // STG/PROD, IaC deploys the Verifier against ONE shared schema named `verifier`
-    // (`SPRING_FLYWAY_DEFAULT_SCHEMA=verifier`, `SPRING_DATASOURCE_URL` carries
-    // `currentSchema=verifier`) — no schema is ever created per tenant. Switching
-    // `search_path` to `"<tenant>", public` there shadows that connection-level default and
-    // makes every unqualified `sso_session`/`sso_session_client` reference resolve to
-    // nothing, failing every SSO establish/reuse with `SsoSessionRepositoryException`. See
-    // EUD-149 incident 2026-09-16.
+    // Tenant isolation (EUD-386): autocommit goes off before the first statement, so that first
+    // statement (setStatementTimeout) is where the SDK pool runs SET LOCAL ROLE and SET LOCAL
+    // search_path to <slug>_verifier. Both end with the transaction. No @Transactional on top.
     // =========================================================
 
     @FunctionalInterface
@@ -150,14 +157,14 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public SsoSession save(SsoSession session) {
-        ensureTenantSafe(session.getTenant());
+        String tenant = transactionTenant(session.getTenant());
         checkCircuit();
 
         String insertSql = """
             INSERT INTO sso_session
-             (id, tenant, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
+             (id, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
               auth_method, acr, amr, certificate_not_after)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """;
 
         try {
@@ -177,8 +184,8 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
                     }
 
                     log.info("Unique active session exists for tenant={} holderHash={}... - attempting supersede and retry",
-                            session.getTenant(), prefix8(session.getHolderHash()));
-                    supersedeActiveInConnection(c, session.getTenant(), session.getHolderHash(), null);
+                            tenant, prefix8(session.getHolderHash()));
+                    supersedeActiveInConnection(c, tenant, session.getHolderHash(), null);
 
                     try (PreparedStatement ps2 = c.prepareStatement(insertSql)) {
                         bindSession(c, ps2, session);
@@ -196,32 +203,30 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     private void bindSession(Connection c, PreparedStatement ps, SsoSession session) throws SQLException {
         ps.setObject(1, session.getId().getValue());
-        ps.setString(2, session.getTenant());
-        ps.setString(3, session.getHolderHash());
-        ps.setObject(4, session.getEstablishedAt().atOffset(ZoneOffset.UTC));
-        ps.setObject(5, session.getExpiresAt().atOffset(ZoneOffset.UTC));
-        ps.setObject(6, session.getLastUsedAt().atOffset(ZoneOffset.UTC));
-        ps.setString(7, session.getState().name());
-        ps.setBytes(8, session.getCredentialSnapshotCiphertext());
+        ps.setString(2, session.getHolderHash());
+        ps.setObject(3, session.getEstablishedAt().atOffset(ZoneOffset.UTC));
+        ps.setObject(4, session.getExpiresAt().atOffset(ZoneOffset.UTC));
+        ps.setObject(5, session.getLastUsedAt().atOffset(ZoneOffset.UTC));
+        ps.setString(6, session.getState().name());
+        ps.setBytes(7, session.getCredentialSnapshotCiphertext());
         SsoSessionAuthentication authentication = session.getAuthentication();
-        ps.setString(9, authentication.method().value());
-        ps.setString(10, authentication.acr() == null ? null : authentication.acr().acrValue());
-        ps.setArray(11, c.createArrayOf("text", authentication.amr().toArray()));
-        ps.setObject(12, authentication.certificateNotAfter() == null
+        ps.setString(8, authentication.method().value());
+        ps.setString(9, authentication.acr() == null ? null : authentication.acr().acrValue());
+        ps.setArray(10, c.createArrayOf("text", authentication.amr().toArray()));
+        ps.setObject(11, authentication.certificateNotAfter() == null
                 ? null : authentication.certificateNotAfter().atOffset(ZoneOffset.UTC));
     }
 
     @Override
     public Optional<SsoSession> findActiveByTenantAndHolder(String tenant, String holderHash) {
-        ensureTenantSafe(tenant);
+        String sessionTenant = transactionTenant(tenant);
         checkCircuit();
 
         String sql = """
-        SELECT id, tenant, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
+        SELECT id, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
                auth_method, acr, amr, certificate_not_after
         FROM sso_session
-        WHERE tenant = ?
-          AND holder_hash = ?
+        WHERE holder_hash = ?
           AND state = 'ACTIVE'
         LIMIT 1
     """;
@@ -229,12 +234,11 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
         try {
             return inTransaction(c -> {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
-                    ps.setString(1, tenant);
-                    ps.setString(2, holderHash);
+                    ps.setString(1, holderHash);
 
                     try (ResultSet rs = ps.executeQuery()) {
                         recordSuccess();
-                        return rs.next() ? Optional.of(sessionFromResultSet(rs)) : Optional.empty();
+                        return rs.next() ? Optional.of(sessionFromResultSet(rs, sessionTenant)) : Optional.empty();
                     }
                 }
             });
@@ -251,15 +255,14 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public Optional<SsoSession> findActiveById(SsoSessionId sessionId, String tenant) {
-        ensureTenantSafe(tenant);
+        String sessionTenant = transactionTenant(tenant);
         checkCircuit();
 
         String sql = """
-            SELECT id, tenant, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
+            SELECT id, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
                auth_method, acr, amr, certificate_not_after
             FROM sso_session
             WHERE id = ?
-              AND tenant = ?
               AND state = 'ACTIVE'
               AND expires_at > now()
             LIMIT 1
@@ -269,11 +272,10 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
             return inTransaction(c -> {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
                     ps.setObject(1, sessionId.getValue());
-                    ps.setString(2, tenant);
 
                     try (ResultSet rs = ps.executeQuery()) {
                         recordSuccess();
-                        return rs.next() ? Optional.of(sessionFromResultSet(rs)) : Optional.empty();
+                        return rs.next() ? Optional.of(sessionFromResultSet(rs, sessionTenant)) : Optional.empty();
                     }
                 }
             });
@@ -284,15 +286,17 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
     }
 
     // =========================================================
-    // FIND BY ID (sin filtro tenant — solo para detección cross-tenant AC-04)
+    // FIND BY ID (any state). Since EUD-386 it only sees the schema of the bound tenant: a session id
+    // of another tenant is not found, which callers already treat as not reusable (AC-04).
     // =========================================================
 
     @Override
     public Optional<SsoSession> findById(SsoSessionId sessionId) {
+        String sessionTenant = transactionTenant(null);
         checkCircuit();
 
         String sql = """
-            SELECT id, tenant, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
+            SELECT id, holder_hash, established_at, expires_at, last_used_at, state, credential_snapshot,
                auth_method, acr, amr, certificate_not_after
             FROM sso_session
             WHERE id = ?
@@ -306,7 +310,7 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
                     try (ResultSet rs = ps.executeQuery()) {
                         recordSuccess();
-                        return rs.next() ? Optional.of(sessionFromResultSet(rs)) : Optional.empty();
+                        return rs.next() ? Optional.of(sessionFromResultSet(rs, sessionTenant)) : Optional.empty();
                     }
                 }
             });
@@ -321,10 +325,8 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
     // NFR-P-549-01 / R-3: llamado de forma no bloqueante desde ReuseSsoSessionWorkflowImpl
     // (CompletableFuture.runAsync) con throttle 1 update/min en el workflow.
     //
-    // Índice de soporte verificado: idx_sso_session_tenant_expires (tenant, expires_at)
-    // creado en V3__create_sso_session.sql — cubre los scans de expiración por tenant.
-    // El UPDATE se resuelve por PK (id) + filtro safety (tenant, state='ACTIVE'):
-    // sin índice adicional necesario para esta operación.
+    // El UPDATE se resuelve por PK (id) + filtro state='ACTIVE' dentro del esquema del tenant
+    // (EUD-386): sin índice adicional necesario para esta operación.
     //
     // Diseño de circuit breaker: checkCircuit() se consulta (si el CB está abierto
     // por fallos críticos, no tiene sentido intentar el touch), pero los fallos de
@@ -334,14 +336,13 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public void updateLastUsedAt(SsoSessionId sessionId, String tenant, Instant lastUsedAt) {
-        ensureTenantSafe(tenant);
+        transactionTenant(tenant);
         checkCircuit();
 
         String sql = """
             UPDATE sso_session
             SET last_used_at = ?
             WHERE id = ?
-              AND tenant = ?
               AND state = 'ACTIVE'
         """;
 
@@ -350,7 +351,6 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
                     ps.setObject(1, OffsetDateTime.ofInstant(lastUsedAt, ZoneOffset.UTC));
                     ps.setObject(2, sessionId.getValue());
-                    ps.setString(3, tenant);
 
                     int updated = ps.executeUpdate();
                     if (updated == 0) {
@@ -376,7 +376,7 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public void supersedeActive(String tenant, String holderHash, String browserSessionId) {
-        ensureTenantSafe(tenant);
+        transactionTenant(tenant);
         checkCircuit();
 
         try {
@@ -397,14 +397,12 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
         String sql = """
             UPDATE sso_session
             SET state = 'SUPERSEDED'
-            WHERE tenant = ?
-              AND state = 'ACTIVE'
+            WHERE state = 'ACTIVE'
               AND (holder_hash = ? OR id = ?)
         """;
         try (PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, tenant);
-            ps.setString(2, holderHash);
-            ps.setString(3, browserSessionId);
+            ps.setString(1, holderHash);
+            ps.setString(2, browserSessionId);
             int updated = ps.executeUpdate();
             // B6: NFR-S-547-02 — 8-char prefix of holder hash only
             log.info("Superseded {} rows for tenant={} holderHash={}...", updated, tenant, prefix8(holderHash));
@@ -418,14 +416,13 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public int terminateActive(SsoSessionId sessionId, String tenant) {
-        ensureTenantSafe(tenant);
+        transactionTenant(tenant);
         checkCircuit();
 
         String sql = """
             UPDATE sso_session
             SET state = 'TERMINATED', terminated_at = ?
             WHERE id = ?
-              AND tenant = ?
               AND state = 'ACTIVE'
         """;
 
@@ -434,7 +431,6 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
                     ps.setObject(1, OffsetDateTime.ofInstant(Instant.now(clock), ZoneOffset.UTC));
                     ps.setObject(2, sessionId.getValue());
-                    ps.setString(3, tenant);
 
                     int updated = ps.executeUpdate();
                     recordSuccess();
@@ -457,21 +453,19 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public List<String> findClientsBySession(SsoSessionId sessionId, String tenant) {
-        ensureTenantSafe(tenant);
+        transactionTenant(tenant);
         checkCircuit();
 
         String sql = """
             SELECT DISTINCT client_id
             FROM sso_session_client
             WHERE session_id = ?
-              AND tenant = ?
         """;
 
         try {
             return inTransaction(c -> {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
                     ps.setObject(1, sessionId.getValue());
-                    ps.setString(2, tenant);
 
                     try (ResultSet rs = ps.executeQuery()) {
                         List<String> clientIds = new ArrayList<>();
@@ -500,12 +494,12 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public void recordClientActivity(SsoSessionId sessionId, String tenant, String clientId) {
-        ensureTenantSafe(tenant);
+        transactionTenant(tenant);
         checkCircuit();
 
         String sql = """
-            INSERT INTO sso_session_client (session_id, tenant, client_id, first_seen_at, last_used_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO sso_session_client (session_id, client_id, first_seen_at, last_used_at)
+            VALUES (?, ?, ?, ?)
             ON CONFLICT (session_id, client_id)
             DO UPDATE SET last_used_at = EXCLUDED.last_used_at
         """;
@@ -515,10 +509,9 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
                     OffsetDateTime now = OffsetDateTime.ofInstant(Instant.now(clock), ZoneOffset.UTC);
                     ps.setObject(1, sessionId.getValue());
-                    ps.setString(2, tenant);
-                    ps.setString(3, clientId);
+                    ps.setString(2, clientId);
+                    ps.setObject(3, now);
                     ps.setObject(4, now);
-                    ps.setObject(5, now);
 
                     ps.executeUpdate();
                     recordSuccess();
@@ -541,18 +534,17 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
 
     @Override
     public int revokeAllByTenant(String tenant) {
-        ensureTenantSafe(tenant);
+        transactionTenant(tenant);
         checkCircuit();
 
+        // The whole table: it only holds the sessions of this tenant (EUD-386).
         String sql = """
             DELETE FROM sso_session
-            WHERE tenant = ?
         """;
 
         try {
             return inTransaction(c -> {
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
-                    ps.setString(1, tenant);
                     int deleted = ps.executeUpdate();
                     recordSuccess();
                     log.info("Emergency revoke tenant={} count_revoked={}", tenant, deleted);
@@ -576,9 +568,9 @@ public class SsoSessionJdbcRepository implements SsoSessionRepositoryPort {
         return sqlState != null && sqlState.equals("23505");
     }
 
-    private SsoSession sessionFromResultSet(ResultSet rs) throws SQLException {
+    /** The row of {@code <slug>_verifier.sso_session}; the tenant is the one of the schema. */
+    private SsoSession sessionFromResultSet(ResultSet rs, String tenant) throws SQLException {
         String id = rs.getString("id");
-        String tenant = rs.getString("tenant");
         String holderHash = rs.getString("holder_hash");
 
         Instant established = rs.getObject("established_at", OffsetDateTime.class).toInstant();

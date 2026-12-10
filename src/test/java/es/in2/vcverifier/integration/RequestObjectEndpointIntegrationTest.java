@@ -47,7 +47,7 @@ class RequestObjectEndpointIntegrationTest {
         cacheStoreForAuthorizationRequestJWT.add("QlmI53Bf",
                 AuthorizationRequestJWT.builder().authRequest("signed.request.object").build());
 
-        mockMvc.perform(get(path + "QlmI53Bf"))
+        mockMvc.perform(get(path + "QlmI53Bf").header("X-Tenant", "sandbox"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("signed.request.object"));
 
@@ -58,7 +58,7 @@ class RequestObjectEndpointIntegrationTest {
     @ValueSource(strings = {"/oid4vp/r/", "/oid4vp/auth-request/"})
     @DisplayName("Request-object endpoint answers 404 for an unknown or consumed id")
     void requestObjectEndpoint_unknownId_returnsNotFound(String path) throws Exception {
-        mockMvc.perform(get(path + "unknown1"))
+        mockMvc.perform(get(path + "unknown1").header("X-Tenant", "sandbox"))
                 .andExpect(status().isNotFound());
     }
 }

@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
@@ -31,14 +32,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -71,7 +67,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * en un estado ambiguo (ni invalidada-sin-confirmar ni parcialmente despachada).
  */
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 class SingleLogoutPersistenceFailureIT {
@@ -79,25 +74,11 @@ class SingleLogoutPersistenceFailureIT {
     private static final String TENANT = "tenant-a";
     private static final String POST_LOGOUT_REDIRECT_URI = "https://initiator.example.com/logged-out";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
     @Autowired private OAuth2AuthorizationService authorizationService;
 
     @MockitoSpyBean private SsoSessionJdbcRepository sessionRepository;
@@ -243,10 +224,10 @@ class SingleLogoutPersistenceFailureIT {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
+                    (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE')
                 """,
-                id, TENANT, "holder-" + id,
+                id, "holder-" + id,
                 now, now.plusHours(1), now);
         return id;
     }
@@ -259,10 +240,10 @@ class SingleLogoutPersistenceFailureIT {
     private void insertSessionClient(String sessionId, String clientId) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
-                INSERT INTO sso_session_client (session_id, tenant, client_id, first_seen_at, last_used_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO sso_session_client (session_id, client_id, first_seen_at, last_used_at)
+                VALUES (?, ?, ?, ?)
                 """,
-                sessionId, TENANT, clientId, now, now);
+                sessionId, clientId, now, now);
     }
 
     private SsoAuditEvent argThatEventType(SsoAuditEvent.EventType type, String clientId) {

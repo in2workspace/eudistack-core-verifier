@@ -1,5 +1,7 @@
 package es.in2.vcverifier.oauth2.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
+import es.in2.vcverifier.support.WithTenant;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -15,13 +17,9 @@ import es.in2.vcverifier.sso.infrastructure.persistence.SsoSessionJdbcRepository
 import es.in2.vcverifier.verifier.domain.model.validation.ExtractedClaims;
 import es.in2.vcverifier.verifier.domain.service.AccessTokenBuilder;
 import es.in2.vcverifier.verifier.domain.service.ClaimsExtractor;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.io.PrintWriter;
@@ -58,60 +56,26 @@ import static org.mockito.Mockito.when;
  * y {@link HashingService} reales contra el contenedor, y el resto de colaboradores (no relevantes
  * para esta correlación) mockeados — evita el arranque completo del contexto Spring.
  */
-@Testcontainers
+@WithTenant("tenant-a")
 class IdTokenSidCorrelationIT {
 
     private static final String TENANT = "tenant-a";
     private static final String SUBJECT = "did:key:z6MkSubject";
     private static final String CREDENTIAL_TYPE = "learcredential.employee.w3c.4";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
     private static DataSource dataSource;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeAll
     static void startContainerAndCreateSchema() throws SQLException {
-        dataSource = new DriverManagerDataSource(
-                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-
-        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            // Mirrors V3__create_sso_session.sql + V5__add_last_used_at_sso_session.sql
-            // + V8__add_credential_snapshot_sso_session.sql
-            s.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session (
-                    id             TEXT        PRIMARY KEY,
-                    tenant         TEXT        NOT NULL,
-                    holder_hash    TEXT        NOT NULL,
-                    established_at TIMESTAMPTZ NOT NULL,
-                    expires_at     TIMESTAMPTZ NOT NULL,
-                    last_used_at   TIMESTAMPTZ NOT NULL,
-                    state          VARCHAR(32) NOT NULL,
-                    credential_snapshot BYTEA,
-                    auth_method    VARCHAR(16) NOT NULL DEFAULT 'wallet',
-                    acr            TEXT,
-                    amr            TEXT[],
-                    certificate_not_after TIMESTAMPTZ
-                )
-                """);
-        }
+        dataSource = TenancyTestDatabase.dataSource();
     }
 
-    @AfterAll
-    static void stopContainer() {
-        postgres.stop();
-    }
 
     @BeforeEach
     void cleanTable() throws SQLException {
-        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE TABLE sso_session");
-        }
+        TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session CASCADE");
     }
 
     @Test
@@ -189,65 +153,4 @@ class IdTokenSidCorrelationIT {
         }
     }
 
-    /**
-     * {@link DataSource} mínimo sin pool de conexiones — mismo patrón que
-     * {@code SsoSessionClientTrackingIT} (Task 30): suficiente porque este IT no ejercita
-     * concurrencia real de conexiones.
-     */
-    private static final class DriverManagerDataSource implements DataSource {
-        private final String url;
-        private final String user;
-        private final String password;
-
-        private DriverManagerDataSource(String url, String user, String password) {
-            this.url = url;
-            this.user = user;
-            this.password = password;
-        }
-
-        @Override
-        public Connection getConnection() throws SQLException {
-            return DriverManager.getConnection(url, user, password);
-        }
-
-        @Override
-        public Connection getConnection(String username, String pwd) throws SQLException {
-            return DriverManager.getConnection(url, username, pwd);
-        }
-
-        @Override
-        public PrintWriter getLogWriter() {
-            return null;
-        }
-
-        @Override
-        public void setLogWriter(PrintWriter out) {
-            // not needed for tests
-        }
-
-        @Override
-        public void setLoginTimeout(int seconds) {
-            // not needed for tests
-        }
-
-        @Override
-        public int getLoginTimeout() {
-            return 0;
-        }
-
-        @Override
-        public Logger getParentLogger() {
-            return Logger.getLogger(getClass().getName());
-        }
-
-        @Override
-        public <T> T unwrap(Class<T> iface) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public boolean isWrapperFor(Class<?> iface) {
-            return false;
-        }
-    }
 }

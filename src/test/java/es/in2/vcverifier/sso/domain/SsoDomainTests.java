@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.domain;
 
+import es.in2.vcverifier.support.WithTenant;
 import es.in2.vcverifier.sso.domain.model.SsoAuditEvent;
 import es.in2.vcverifier.sso.domain.model.SsoSession;
 import es.in2.vcverifier.sso.domain.model.SsoSessionState;
@@ -21,6 +22,8 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -81,6 +84,7 @@ public class SsoDomainTests {
 
 
     @Test
+    @WithTenant("tenant-a")
     void SsoSessionJdbcRepository_findByTenant_doesNotResolveOtherTenant()
             throws Exception {
 
@@ -120,8 +124,9 @@ public class SsoDomainTests {
 
         assertThat(result).isEmpty();
 
-        verify(queryStatement).setString(1, "tenant-a");
-        verify(queryStatement).setString(2, "holder-hash");
+        // EUD-386: the tenant is the schema of the transaction, not a query parameter.
+        verify(queryStatement).setString(1, "holder-hash");
+        verify(queryStatement, never()).setString(anyInt(), eq("tenant-a"));
     }
 
     @Test

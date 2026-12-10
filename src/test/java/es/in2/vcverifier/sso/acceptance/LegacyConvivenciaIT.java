@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.acceptance;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
@@ -27,14 +28,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -52,7 +48,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc(addFilters = false)
 @Import(TimeConfig.class)
@@ -65,26 +60,9 @@ class LegacyConvivenciaIT {
     private static final String TENANT_SSO = "tenant-sso";
     private static final String TENANT_LEGACY = "tenant-legacy";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Autowired MockMvc mockMvc;
-    @Autowired JdbcTemplate jdbcTemplate;
 
     @MockitoBean ClientRegistryProvider clientRegistryProvider;
     @MockitoBean RegisteredClientRepository registeredClientRepository;
@@ -102,18 +80,8 @@ class LegacyConvivenciaIT {
 
     @BeforeEach
     void clean() {
-        jdbcTemplate.execute("""
-            CREATE TABLE IF NOT EXISTS sso_session (
-                 id TEXT PRIMARY KEY,
-                 tenant TEXT NOT NULL,
-                 holder_hash TEXT NOT NULL,
-                 established_at TIMESTAMPTZ NOT NULL,
-                 expires_at TIMESTAMPTZ NOT NULL,
-                 last_used_at TIMESTAMPTZ NOT NULL,
-                 state VARCHAR(32) NOT NULL
-             )
-        """);
-        jdbcTemplate.execute("DELETE FROM sso_session");
+        TenancyTestDatabase.admin(TENANT_SSO).execute("DELETE FROM sso_session");
+        TenancyTestDatabase.admin(TENANT_LEGACY).execute("DELETE FROM sso_session");
         reset(auditPort);
         when(hashingService.sha256(any())).thenReturn("hashed-user");
         when(tenantSsoConfigPort.resolveTtl(anyString()))
@@ -177,8 +145,8 @@ class LegacyConvivenciaIT {
     }
 
     private int rows(String tenant) {
-        return jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sso_session WHERE tenant=?", Integer.class, tenant);
+        return TenancyTestDatabase.admin(tenant).queryForObject(
+                "SELECT COUNT(*) FROM sso_session", Integer.class);
     }
 
     // ---- tests -------------------------------------------------------------

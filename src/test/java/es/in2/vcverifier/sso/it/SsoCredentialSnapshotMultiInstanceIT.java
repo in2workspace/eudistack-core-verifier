@@ -1,5 +1,7 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
+import es.in2.vcverifier.support.WithTenant;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationContext;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.domain.model.TenantSsoConfig;
@@ -23,9 +25,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.io.PrintWriter;
@@ -62,49 +61,20 @@ import static org.mockito.Mockito.when;
  * {@code VERIFIER_SSO_CREDENTIAL_ENCRYPTION_KEY}, exactamente como en un despliegue real con
  * ECS Fargate multi-réplica.
  */
-@Testcontainers
+@WithTenant("tenant-a")
 class SsoCredentialSnapshotMultiInstanceIT {
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
     private static DataSource dataSource;
 
     @BeforeAll
     static void startContainerAndCreateSchema() throws SQLException {
-        dataSource = new DriverManagerDataSource(
-                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-
-        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            // Mirrors V3__create_sso_session.sql + V5 (last_used_at) + V8 (credential_snapshot).
-            s.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session (
-                    id             TEXT        PRIMARY KEY,
-                    tenant         TEXT        NOT NULL,
-                    holder_hash    TEXT        NOT NULL,
-                    established_at TIMESTAMPTZ NOT NULL,
-                    expires_at     TIMESTAMPTZ NOT NULL,
-                    last_used_at   TIMESTAMPTZ NOT NULL,
-                    state          VARCHAR(32) NOT NULL,
-                    credential_snapshot BYTEA,
-                    auth_method    VARCHAR(16) NOT NULL DEFAULT 'wallet',
-                    acr            TEXT,
-                    amr            TEXT[],
-                    certificate_not_after TIMESTAMPTZ
-                )
-                """);
-        }
+        dataSource = TenancyTestDatabase.dataSource();
     }
 
     @BeforeEach
     void cleanTable() throws SQLException {
-        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE TABLE sso_session");
-        }
+        TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session CASCADE");
     }
 
     private static final String TENANT = "tenant-a";
@@ -235,65 +205,4 @@ class SsoCredentialSnapshotMultiInstanceIT {
         return Base64.getEncoder().encodeToString(key);
     }
 
-    /**
-     * {@link DataSource} mínimo sin pool de conexiones — mismo patrón que
-     * {@code SsoSessionClientTrackingIT}, suficiente porque cada método abre/cierra su propia
-     * conexión igual que {@link SsoSessionJdbcRepository}.
-     */
-    private static final class DriverManagerDataSource implements DataSource {
-        private final String url;
-        private final String user;
-        private final String password;
-
-        private DriverManagerDataSource(String url, String user, String password) {
-            this.url = url;
-            this.user = user;
-            this.password = password;
-        }
-
-        @Override
-        public Connection getConnection() throws SQLException {
-            return DriverManager.getConnection(url, user, password);
-        }
-
-        @Override
-        public Connection getConnection(String username, String pwd) throws SQLException {
-            return DriverManager.getConnection(url, username, pwd);
-        }
-
-        @Override
-        public PrintWriter getLogWriter() {
-            return null;
-        }
-
-        @Override
-        public void setLogWriter(PrintWriter out) {
-            // not needed for tests
-        }
-
-        @Override
-        public void setLoginTimeout(int seconds) {
-            // not needed for tests
-        }
-
-        @Override
-        public int getLoginTimeout() {
-            return 0;
-        }
-
-        @Override
-        public Logger getParentLogger() {
-            return Logger.getLogger(getClass().getName());
-        }
-
-        @Override
-        public <T> T unwrap(Class<T> iface) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public boolean isWrapperFor(Class<?> iface) {
-            return false;
-        }
-    }
 }

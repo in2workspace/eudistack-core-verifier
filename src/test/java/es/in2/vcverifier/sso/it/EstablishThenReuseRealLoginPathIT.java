@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
@@ -32,15 +33,10 @@ import org.springframework.security.oauth2.core.oidc.OidcScopes;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -84,7 +80,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(TestClientConfig.class)
@@ -106,25 +101,11 @@ class EstablishThenReuseRealLoginPathIT {
             "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0LWhvbGRlciJ9.fakesig"
                     .getBytes(StandardCharsets.UTF_8));
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
     @Autowired private HashingService hashingService;
 
     @MockitoBean private TenantSsoConfigPort tenantSsoConfigPort;
@@ -190,8 +171,8 @@ class EstablishThenReuseRealLoginPathIT {
         String expectedHolderHash = hashingService.sha256(RAW_SUB);
 
         byte[] snapshot = jdbcTemplate.queryForObject(
-                "SELECT credential_snapshot FROM sso_session WHERE id = ? AND tenant = ? AND holder_hash = ?",
-                byte[].class, sessionId, TENANT, expectedHolderHash);
+                "SELECT credential_snapshot FROM sso_session WHERE id = ? AND holder_hash = ?",
+                byte[].class, sessionId, expectedHolderHash);
 
         assertThat(snapshot).isNotNull();
         assertThat(snapshot.length).isGreaterThan(0);

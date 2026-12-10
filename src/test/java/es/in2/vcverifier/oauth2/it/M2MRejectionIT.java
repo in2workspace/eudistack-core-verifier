@@ -29,14 +29,9 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -73,28 +68,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code OAuth2ErrorTranslator} + the audit port — end to end through real HTTP.
  */
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 class M2MRejectionIT {
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     private static final String CLIENT_ID = "did:key:z6MkM2MClient";
     private static final String CLIENT_ASSERTION = "header.payload.signature";
@@ -238,6 +216,8 @@ class M2MRejectionIT {
                         "fake-access-token", issueTime, issueTime.plusSeconds(900), null, null, "openid", "did:key:subject", null));
 
         mockMvc.perform(post("/oidc/token")
+                        // The tenant nginx sets on every /verifier/oidc request (EUD-386: the SDK filter requires one).
+                        .header("X-Tenant", "sandbox")
                         .with(csrf())
                         .with(httpBasic(PRE_REGISTERED_CLIENT_ID, "test-secret"))
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -449,6 +429,8 @@ class M2MRejectionIT {
 
     ResultActions performClientCredentialsRequest() throws Exception {
         return mockMvc.perform(post("/oidc/token")
+                // The tenant nginx sets on every /verifier/oidc request (EUD-386: the SDK filter requires one).
+                .header("X-Tenant", "sandbox")
                 .with(csrf())
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .param(OAuth2ParameterNames.GRANT_TYPE, "client_credentials")

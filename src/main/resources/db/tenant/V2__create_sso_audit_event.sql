@@ -15,13 +15,17 @@ CREATE TABLE IF NOT EXISTS sso_audit_event (
 CREATE INDEX IF NOT EXISTS idx_sso_audit_event_tenant_occurred
     ON sso_audit_event (tenant, occurred_at);
 
--- Prevent updates/deletes to enforce write-once semantics
+-- Prevent updates/deletes to enforce write-once semantics.
+-- EUD-386: the checks look only at the schema being migrated (current_schema() and the sso_audit_event the
+-- search_path resolves). A global check found the function and trigger of the first <slug>_verifier and left
+-- every other tenant schema without them.
 DO $do$
 BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_proc
         WHERE proname = 'sso_audit_prevent_mods'
+          AND pronamespace = current_schema()::regnamespace
     ) THEN
 
 CREATE FUNCTION sso_audit_prevent_mods()
@@ -39,6 +43,7 @@ END IF;
         SELECT 1
         FROM pg_trigger
         WHERE tgname = 'trg_sso_audit_prevent_mods'
+          AND tgrelid = 'sso_audit_event'::regclass
     ) THEN
 
 CREATE TRIGGER trg_sso_audit_prevent_mods

@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.acceptance;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.oauth2.infrastructure.filter.CustomErrorResponseHandler;
 import es.in2.vcverifier.shared.domain.model.TenantSsoConfig;
@@ -27,14 +28,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -65,7 +61,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class PromptNoneLegacyIT {
@@ -85,22 +80,7 @@ class PromptNoneLegacyIT {
     // TESTCONTAINERS
     // =========================================================
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
 
     // =========================================================
     // SPRING BEANS
@@ -109,8 +89,6 @@ class PromptNoneLegacyIT {
     @Autowired
     private MockMvc mockMvc;
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private TenantSsoConfigPort tenantSsoConfigPort;
@@ -142,18 +120,8 @@ class PromptNoneLegacyIT {
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS sso_session (
-                    id             TEXT        PRIMARY KEY,
-                    tenant         TEXT        NOT NULL,
-                    holder_hash    TEXT        NOT NULL,
-                    established_at TIMESTAMPTZ NOT NULL,
-                    expires_at     TIMESTAMPTZ NOT NULL,
-                    last_used_at   TIMESTAMPTZ NOT NULL,
-                    state          VARCHAR(32) NOT NULL
-                )
-                """);
-        jdbcTemplate.execute("DELETE FROM sso_session");
+        TenancyTestDatabase.admin(LEGACY_TENANT).execute("DELETE FROM sso_session");
+        TenancyTestDatabase.admin(SSO_TENANT).execute("DELETE FROM sso_session");
 
         reset(auditPort);
 
@@ -339,12 +307,12 @@ class PromptNoneLegacyIT {
     private String insertActiveSession(String tenant, String holderHash) {
         String id = SsoSessionId.generate().getValue();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        jdbcTemplate.update("""
+        TenancyTestDatabase.admin(tenant).update("""
                 INSERT INTO sso_session
-                    (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
+                    (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE')
                 """,
-                id, tenant, holderHash,
+                id, holderHash,
                 now.minusMinutes(30),
                 now.plusMinutes(30),
                 now.minusMinutes(2)
