@@ -2,9 +2,13 @@ package es.in2.vcverifier.shared.infrastructure.audit;
 
 import com.eudistack.auditoria.application.AuditPublisher;
 import com.eudistack.auditoria.context.AuditContexts;
+import com.eudistack.auditoria.domain.ActorKind;
+import com.eudistack.auditoria.domain.AuditActor;
+import com.eudistack.auditoria.domain.AuditContext;
 import com.eudistack.auditoria.domain.AuditDraft;
 import com.eudistack.auditoria.domain.AuditFact;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -62,6 +66,15 @@ public class StarterAuditTrailAdapter implements AuditTrailPort {
     @Override
     public <T> T asSystem(String tenant, String actorId, Supplier<T> action) {
         try (var _ = AuditContexts.system(tenant, actorId)) {
+            return action.get();
+        }
+    }
+
+    @Override
+    public <T> T asSystem(String tenant, SystemActor actor, Supplier<T> action) {
+        AuditActor auditActor = new AuditActor(
+                ActorKind.SYSTEM, actor.id(), actor.name(), null, actor.organization(), actor.attestationId());
+        try (var _ = AuditContexts.open(new AuditContext(tenant, null, null, auditActor))) {
             return action.get();
         }
     }

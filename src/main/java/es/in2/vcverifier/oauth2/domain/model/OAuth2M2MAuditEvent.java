@@ -17,5 +17,7 @@ public class OAuth2M2MAuditEvent {
     private final String reason;
     private final String correlationId;
     private final Instant occurredAt;
+    /** Only in an accepted authentication: the data of an attestation that was not accepted is never reported. */
+    private final AuthenticatedSystem authenticatedSystem;
 
 }
