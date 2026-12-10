@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jwt.SignedJWT;
 import es.in2.vcverifier.shared.crypto.CertificateValidationService;
 import es.in2.vcverifier.shared.crypto.JWTService;
@@ -1094,6 +1097,23 @@ class VpServiceImplTest {
                 List.of("VerifiableCredential", "LEARCredentialEmployee"),
                 List.of("https://www.w3.org/ns/credentials/v2")
         );
+    }
+
+    @Test
+    void extractHolderKey_returnsTheKeyBoundToTheFirstCredential() throws Exception {
+        ECKey holderKey = new ECKeyGenerator(Curve.P_256).generate();
+        when(cryptographicBindingValidator.resolveHolderKey(any(SignedJWT.class))).thenReturn(holderKey.toPublicJWK());
+
+        assertEquals(holderKey.toECPublicKey(), vpServiceImpl.extractHolderKey(buildVpWithInnerVc()));
+    }
+
+    @Test
+    void extractHolderKey_credentialWithoutHolderKey_propagatesInvalidScopeException() {
+        when(cryptographicBindingValidator.resolveHolderKey(any(SignedJWT.class)))
+                .thenThrow(new InvalidScopeException("Credential missing cnf.jwk / cnf.kid / mandatee.id"));
+
+        String vp = buildVpWithInnerVc();
+        assertThrows(InvalidScopeException.class, () -> vpServiceImpl.extractHolderKey(vp));
     }
 
     /**
