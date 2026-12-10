@@ -25,12 +25,10 @@ import static es.in2.vcverifier.oauth2.infrastructure.filter.UnregisteredM2MClie
  *
  * SEC: the placeholder's grant type is deliberately a bogus, non-standard value
  * ({@link #PLACEHOLDER_GRANT_TYPE}) rather than {@code CLIENT_CREDENTIALS}.
- * {@code OAuth2ClientAuthenticationConfigurer#authenticationProvider} / the equivalent
- * token-endpoint configurer APPEND to Spring's own provider lists rather than replacing
- * them, so Spring's built-in {@code OAuth2ClientCredentialsAuthenticationProvider} remains
- * in the chain. If the placeholder declared CLIENT_CREDENTIALS, that built-in provider
- * would independently accept it too and mint a token with none of our credential/tenant
- * validation — bypassing CustomAuthenticationProvider entirely. A grant type no built-in
+ * {@code AuthorizationServerConfig} removes Spring's built-in
+ * {@code OAuth2ClientCredentialsAuthenticationProvider}, and this is a second barrier in case it
+ * ever comes back: if the placeholder declared CLIENT_CREDENTIALS, that provider would accept it
+ * and mint a token with none of our credential/tenant validation. A grant type no built-in
  * provider recognizes ensures every one of them rejects the placeholder, so only our own
  * downstream validation can ever produce a token for an unregistered client.
  */

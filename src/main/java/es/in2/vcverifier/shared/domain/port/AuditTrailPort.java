@@ -1,6 +1,7 @@
 package es.in2.vcverifier.shared.domain.port;
 
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 
 import java.util.function.Supplier;
 
@@ -38,6 +39,9 @@ public interface AuditTrailPort {
 
     /** Runs {@code action} with the audit context of a background process acting on {@code tenant}. */
     <T> T asSystem(String tenant, String actorId, Supplier<T> action);
+
+    /** Runs {@code action} in {@code tenant} with an authenticated system, and what is known of it, as the actor. */
+    <T> T asSystem(String tenant, SystemActor actor, Supplier<T> action);
 
     <T> T withCorrelationId(String correlationId, Supplier<T> action);
 }

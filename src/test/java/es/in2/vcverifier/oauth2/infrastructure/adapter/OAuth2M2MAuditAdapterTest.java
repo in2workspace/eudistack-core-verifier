@@ -1,9 +1,11 @@
 package es.in2.vcverifier.oauth2.infrastructure.adapter;
 
+import es.in2.vcverifier.oauth2.domain.model.AuthenticatedSystem;
 import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEventType;
 import es.in2.vcverifier.shared.domain.model.audit.AuditResult;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 import es.in2.vcverifier.shared.domain.port.RecordingAuditTrail;
 import es.in2.vcverifier.shared.infrastructure.audit.RejectionThrottle;
 import org.junit.jupiter.api.Test;
@@ -76,6 +78,55 @@ class OAuth2M2MAuditAdapterTest {
         assertEquals("system-client:machine-1", entry.resource());
         assertEquals("machine-1", entry.details().get("client_id"));
         assertEquals(List.of("dome/machine-1"), auditTrail.systemScopes());
+    }
+
+    @Test
+    void publish_acceptedSystem_opensTheContextWithTheDataOfItsAttestation() {
+        // Arrange & Act
+        adapter.publish(accepted("dome"));
+
+        // Assert
+        assertEquals(List.of(new SystemActor("machine-1", "a.example", "VATES-1", "urn:uuid:1")),
+                auditTrail.systemActors());
+        assertEquals("learcredential.machine.w3c.3",
+                auditTrail.stagedInNewTransaction().getFirst().details().get("attestation_type"));
+    }
+
+    @Test
+    void publish_acceptedWithoutTheDataOfTheAttestation_keepsTheClientIdAsTheActor() {
+        // Arrange & Act
+        adapter.publish(event("machine-1", "ACCEPT", null, null));
+
+        // Assert
+        assertEquals(List.of(new SystemActor("machine-1", null, null, null)), auditTrail.systemActors());
+    }
+
+    @Test
+    void publish_acceptedWithoutATenant_opensNoActorButStillCarriesTheAttestationType() {
+        // Arrange & Act
+        adapter.publish(accepted(null));
+
+        // Assert
+        assertTrue(auditTrail.systemActors().isEmpty());
+        assertEquals("learcredential.machine.w3c.3",
+                auditTrail.stagedInNewTransaction().getFirst().details().get("attestation_type"));
+    }
+
+    @Test
+    void publish_rejectedSystem_opensNoActor() {
+        // Arrange & Act
+        adapter.publish(event("machine-1", "REJECT", "tenant_mismatch", null));
+
+        // Assert
+        assertTrue(auditTrail.systemActors().isEmpty());
+        assertTrue(auditTrail.systemScopes().isEmpty());
+    }
+
+    private static OAuth2M2MAuditEvent accepted(String tenant) {
+        return OAuth2M2MAuditEvent.builder().clientId("machine-1").tenant(tenant).outcome("ACCEPT")
+                .authenticatedSystem(new AuthenticatedSystem("machine-1", "a.example", "VATES-1", "urn:uuid:1",
+                        "learcredential.machine.w3c.3"))
+                .build();
     }
 
     @Test
