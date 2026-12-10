@@ -1,6 +1,7 @@
 package es.in2.vcverifier.shared.infrastructure.audit;
 
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -49,5 +50,14 @@ class NoOpAuditTrailAdapterTest {
     void publisherEnabled_theNoOpIsNotCreated() {
         contextRunner.withPropertyValues("auditoria.publisher.enabled=true", "auditoria.required=true")
                 .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(NoOpAuditTrailAdapter.class));
+    }
+
+    @Test
+    void asSystem_fullActor_runsTheActionAndReturnsItsResult() {
+        NoOpAuditTrailAdapter adapter = new NoOpAuditTrailAdapter(false);
+
+        String result = adapter.asSystem("dome", new SystemActor("machine-1", null, null, null), () -> "result");
+
+        assertThat(result).isEqualTo("result");
     }
 }
