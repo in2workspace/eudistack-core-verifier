@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-402)
+
+- **Qualified signature certificates of a natural person linked to an entity can log in**: the certificate login refused as `certificate_not_natural_person` every certificate whose subject carried `organizationIdentifier` (OID 2.5.4.97), which also left out the corporate, professional body, public employee and representative certificates. Person or entity is now decided only by the DSS qualification: `QC for eSig with QSCD` is `high` with `amr` `hwk`, `QC for eSig` is `substantial` with `swk`, `QC for eSeal` is still `certificate_not_natural_person`, and a certificate without qualification is still `certificate_not_qualified`. The identity and the tokens do not change: the linked or represented entity does not reach the claims. The rule is global, for every tenant and client.
+
 ### Fixed (EUD-399)
 
 - **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.
