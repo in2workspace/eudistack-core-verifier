@@ -1,6 +1,7 @@
 package es.in2.vcverifier.shared.infrastructure.audit;
 
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.stereotype.Component;
@@ -27,6 +28,11 @@ public class NoOpAuditTrailAdapter implements AuditTrailPort {
 
     @Override
     public <T> T asSystem(String tenant, String actorId, Supplier<T> action) {
+        return action.get();
+    }
+
+    @Override
+    public <T> T asSystem(String tenant, SystemActor actor, Supplier<T> action) {
         return action.get();
     }
 

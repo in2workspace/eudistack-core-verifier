@@ -1,6 +1,7 @@
 package es.in2.vcverifier.shared.domain.port;
 
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
+import es.in2.vcverifier.shared.domain.model.audit.SystemActor;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +16,7 @@ public class RecordingAuditTrail implements AuditTrailPort {
     private final List<AuditEntry> staged = new ArrayList<>();
     private final List<AuditEntry> stagedInNewTransaction = new ArrayList<>();
     private final List<String> systemScopes = new ArrayList<>();
+    private final List<SystemActor> systemActors = new ArrayList<>();
     private final List<String> correlationIds = new ArrayList<>();
     private boolean failOnNewTransaction;
 
@@ -43,6 +45,12 @@ public class RecordingAuditTrail implements AuditTrailPort {
     }
 
     @Override
+    public <T> T asSystem(String tenant, SystemActor actor, Supplier<T> action) {
+        systemActors.add(actor);
+        return asSystem(tenant, actor.id(), action);
+    }
+
+    @Override
     public <T> T withCorrelationId(String correlationId, Supplier<T> action) {
         correlationIds.add(correlationId);
         return action.get();
@@ -65,6 +73,11 @@ public class RecordingAuditTrail implements AuditTrailPort {
     /** The {@code tenant/actor} of every background scope opened, in order. */
     public List<String> systemScopes() {
         return List.copyOf(systemScopes);
+    }
+
+    /** The full actor of every scope opened with one, in order. */
+    public List<SystemActor> systemActors() {
+        return List.copyOf(systemActors);
     }
 
     public List<String> correlationIds() {

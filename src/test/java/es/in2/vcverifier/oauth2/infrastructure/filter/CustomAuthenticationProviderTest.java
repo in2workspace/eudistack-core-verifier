@@ -16,6 +16,7 @@ import es.in2.vcverifier.shared.domain.model.CertificateAuthentication;
 import es.in2.vcverifier.shared.domain.model.CertificateIdentity;
 import es.in2.vcverifier.shared.domain.model.CredentialAuthentication;
 import es.in2.vcverifier.oauth2.application.workflow.TokenGenerationWorkflow;
+import es.in2.vcverifier.oauth2.domain.model.AuthenticatedSystem;
 import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.oauth2.domain.model.RefreshTokenDataCache;
 import es.in2.vcverifier.oauth2.domain.port.OAuth2M2MAuditPort;
@@ -806,6 +807,7 @@ class CustomAuthenticationProviderTest {
         assertEquals("dome", auditEvent.getTenant());
         assertEquals("REJECT", auditEvent.getOutcome());
         assertEquals("tenant_mismatch", auditEvent.getReason());
+        assertNull(auditEvent.getAuthenticatedSystem());
     }
 
     private Authentication authenticateUnregisteredMachineWithPowerDomain(String requestTenant, String powerDomain) {
@@ -831,6 +833,31 @@ class CustomAuthenticationProviderTest {
 
         assertInstanceOf(OAuth2AccessTokenAuthenticationToken.class, result);
         verify(tokenGenerationWorkflow).issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), eq("dome-dev2"));
+    }
+
+    @Test
+    void authenticate_unregisteredClientInMappedTenantWithMappedPowerDomain_auditsTheSystemUnderTheTenantName() {
+        setCurrentRequestTenant("dome-dev2");
+
+        OAuth2M2MAuditEvent auditEvent = auditOfAcceptedMachine("unregistered-machine-client", "DOME");
+
+        assertEquals("ACCEPT", auditEvent.getOutcome());
+        assertEquals("dome-dev2", auditEvent.getTenant());
+        assertEquals(new AuthenticatedSystem("unregistered-machine-client", "pedidos.example", "VATES-B12345678",
+                "urn:uuid:1", "learcredential.machine.w3c.3"), auditEvent.getAuthenticatedSystem());
+    }
+
+    @Test
+    void authenticate_unregisteredClientInMappedTenantWithOwnNamePowerDomain_auditsTheRejectionWithoutTheSystem() {
+        assertThrows(OAuth2AuthenticationException.class,
+                () -> authenticateUnregisteredMachineWithPowerDomain("dome-dev2", "DOME-DEV2"));
+
+        ArgumentCaptor<OAuth2M2MAuditEvent> auditCaptor = ArgumentCaptor.forClass(OAuth2M2MAuditEvent.class);
+        verify(oAuth2M2MAuditPort).publish(auditCaptor.capture());
+        OAuth2M2MAuditEvent auditEvent = auditCaptor.getValue();
+        assertEquals("REJECT", auditEvent.getOutcome());
+        assertEquals("tenant_mismatch", auditEvent.getReason());
+        assertNull(auditEvent.getAuthenticatedSystem());
     }
 
     @Test
@@ -892,6 +919,7 @@ class CustomAuthenticationProviderTest {
         assertNull(auditEvent.getTenant());
         assertEquals("REJECT", auditEvent.getOutcome());
         assertEquals("tenant_not_derivable", auditEvent.getReason());
+        assertNull(auditEvent.getAuthenticatedSystem());
     }
 
     @Test
@@ -924,9 +952,68 @@ class CustomAuthenticationProviderTest {
         assertEquals("dome", auditEvent.getTenant());
         assertEquals("REJECT", auditEvent.getOutcome());
         assertEquals("request_tenant_not_derivable", auditEvent.getReason());
+        assertNull(auditEvent.getAuthenticatedSystem());
+    }
+
+    @Test
+    void authenticate_clientCredentialsGrantWithoutPreRegistration_auditsTheSystemOfTheAttestation() {
+        setCurrentRequestTenant("dome");
+
+        OAuth2M2MAuditEvent auditEvent = auditOfAcceptedMachine("unregistered-machine-client");
+
+        assertEquals("dome", auditEvent.getTenant());
+        assertEquals(new AuthenticatedSystem("unregistered-machine-client", "pedidos.example", "VATES-B12345678",
+                "urn:uuid:1", "learcredential.machine.w3c.3"), auditEvent.getAuthenticatedSystem());
+    }
+
+    @Test
+    void authenticate_clientCredentialsGrantWithPreRegistration_auditsTheSystemOfTheAttestation() {
+        OAuth2M2MAuditEvent auditEvent = auditOfAcceptedMachine("test-client");
+
+        assertEquals("ACCEPT", auditEvent.getOutcome());
+        assertEquals(new AuthenticatedSystem("test-client", "pedidos.example", "VATES-B12345678",
+                "urn:uuid:1", "learcredential.machine.w3c.3"), auditEvent.getAuthenticatedSystem());
+    }
+
+    @Test
+    void authenticate_clientCredentialsGrantWithPreRegistrationAndNoCredential_auditsNoSuccess() {
+        Map<String, Object> additionalParams = new HashMap<>();
+        additionalParams.put(OAuth2ParameterNames.CLIENT_ID, "test-client");
+        OAuth2ClientCredentialsAuthenticationToken authToken = new OAuth2ClientCredentialsAuthenticationToken(
+                mock(Authentication.class), null, additionalParams);
+
+        assertThrows(OAuth2AuthenticationException.class, () -> provider.authenticate(authToken));
+
+        verifyNoInteractions(oAuth2M2MAuditPort);
     }
 
     // --- Helper methods ---
+
+    private OAuth2M2MAuditEvent auditOfAcceptedMachine(String clientId) {
+        return auditOfAcceptedMachine(clientId, "dome");
+    }
+
+    private OAuth2M2MAuditEvent auditOfAcceptedMachine(String clientId, String powerDomain) {
+        ObjectNode vcJson = (ObjectNode) buildMachineCredentialWithPowerDomain(powerDomain);
+        vcJson.put("id", "urn:uuid:1");
+        ObjectNode mandate = (ObjectNode) vcJson.at("/credentialSubject/mandate");
+        mandate.putObject("mandatee").put("domain", "pedidos.example");
+        mandate.putObject("mandator").put("organizationIdentifier", "VATES-B12345678");
+        when(backendConfig.getUrl()).thenReturn("https://verifier.example.com");
+        when(tokenGenerationWorkflow.extractCredentialType(any(JsonNode.class))).thenReturn("learcredential.machine.w3c.3");
+        when(tokenGenerationWorkflow.issueAccessToken(any(JsonNode.class), anyString(), anyMap(), eq(false), any()))
+                .thenReturn(new TokenGenerationWorkflow.Result("signed-access-jwt", Instant.now(),
+                        Instant.now().plusSeconds(3600), null, null, "machine learcredential", "did:key:zDnaeMachine123", null));
+        Map<String, Object> additionalParams = new HashMap<>();
+        additionalParams.put(OAuth2ParameterNames.CLIENT_ID, clientId);
+        additionalParams.put("vc", objectMapper.convertValue(vcJson, Map.class));
+
+        provider.authenticate(new OAuth2ClientCredentialsAuthenticationToken(mock(Authentication.class), null, additionalParams));
+
+        ArgumentCaptor<OAuth2M2MAuditEvent> auditCaptor = ArgumentCaptor.forClass(OAuth2M2MAuditEvent.class);
+        verify(oAuth2M2MAuditPort).publish(auditCaptor.capture());
+        return auditCaptor.getValue();
+    }
 
     private void storeAuthorizationCode(String code) {
         RegisteredClient rc = registeredClientRepository.findByClientId("test-client");
