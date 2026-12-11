@@ -13,6 +13,7 @@ import es.in2.vcverifier.verifier.domain.exception.CredentialExpiredException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialNotActiveException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialRevokedException;
 import es.in2.vcverifier.verifier.domain.exception.InvalidCredentialTypeException;
+import es.in2.vcverifier.verifier.domain.exception.InvalidScopeException;
 import es.in2.vcverifier.verifier.domain.exception.IssuerNotAuthorizedException;
 import es.in2.vcverifier.verifier.domain.exception.StatusListCredentialException;
 import es.in2.vcverifier.verifier.domain.service.ClientRegistryProvider;
@@ -269,6 +270,21 @@ class M2MRejectionIT {
     void rejectsMalformedAssertionOrVpToken_failsClosedAsCredentialValidationFailed() throws Exception {
         when(clientCredentialsValidationWorkflow.validateClientCredentialsGrant(eq(CLIENT_ID), eq(CLIENT_ASSERTION)))
                 .thenThrow(new IllegalArgumentException("vp_token is not valid Base64"));
+
+        performClientCredentialsRequest()
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("invalid_client"))
+                .andExpect(jsonPath("$.error_description").doesNotExist())
+                .andExpect(jsonPath("$.error_uri").doesNotExist());
+
+        thenAuditReasonPublished("credential_validation_failed");
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void rejectsPresentationNotBoundToTheAttestationHolder_returnsBinaryInvalidClient() throws Exception {
+        when(clientCredentialsValidationWorkflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION))
+                .thenThrow(new InvalidScopeException("Cryptographic binding mismatch"));
 
         performClientCredentialsRequest()
                 .andExpect(status().isBadRequest())

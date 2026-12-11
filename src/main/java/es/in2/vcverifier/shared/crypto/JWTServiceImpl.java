@@ -121,6 +121,16 @@ public class JWTServiceImpl implements JWTService {
     }
 
     @Override
+    public long extractIssuedAtFromPayload(Payload payload) {
+        Object iat = payload.toJSONObject().get("iat");
+        if (!(iat instanceof Number number) || number.longValue() <= 0) {
+            log.error("JWTServiceImpl -- extractIssuedAtFromPayload -- Issued-at claim ('iat') is missing or invalid in the JWT payload");
+            throw new JWTClaimMissingException("The 'iat' (issued at) claim is missing or invalid in the JWT payload.");
+        }
+        return number.longValue();
+    }
+
+    @Override
     public Object extractVCFromPayload(Payload payload) {
         Map<String, Object> claims = payload.toJSONObject();
         Object vcClaim = claims.get("vc");

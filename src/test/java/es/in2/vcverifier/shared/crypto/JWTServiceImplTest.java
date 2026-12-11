@@ -230,6 +230,30 @@ class JWTServiceImplTest {
     }
 
     @Test
+    void extractIssuedAtFromPayload_validIat_shouldReturnIssuedAt() throws ParseException {
+        Payload payload = mock(Payload.class);
+        when(payload.toJSONObject()).thenReturn(JSONObjectUtils.parse("{\"iat\": 1716238722}"));
+
+        assertEquals(1716238722, jwtService.extractIssuedAtFromPayload(payload));
+    }
+
+    @Test
+    void extractIssuedAtFromPayload_missingIat_shouldThrowJWTClaimMissingException() throws ParseException {
+        Payload payload = mock(Payload.class);
+        when(payload.toJSONObject()).thenReturn(JSONObjectUtils.parse("{\"exp\": 1716239022}"));
+
+        assertThrows(JWTClaimMissingException.class, () -> jwtService.extractIssuedAtFromPayload(payload));
+    }
+
+    @Test
+    void extractIssuedAtFromPayload_nonNumericIat_shouldThrowJWTClaimMissingException() throws ParseException {
+        Payload payload = mock(Payload.class);
+        when(payload.toJSONObject()).thenReturn(JSONObjectUtils.parse("{\"iat\": \"yesterday\"}"));
+
+        assertThrows(JWTClaimMissingException.class, () -> jwtService.extractIssuedAtFromPayload(payload));
+    }
+
+    @Test
     void extractVCFromPayload_v11WithVcWrapper_shouldReturnVcClaim() throws ParseException {
         Payload payload = mock(Payload.class);
         when(payload.toJSONObject()).thenReturn(JSONObjectUtils.parse("{\"vc\": \"verifiableCredential\"}"));

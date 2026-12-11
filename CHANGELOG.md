@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-399)
+
+- **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.
+- **The `client_assertion` lives 5 minutes at most**: it must carry `iat`, `exp` must be after `iat`, `exp - iat` cannot exceed 300 seconds (not configurable), and `iat` cannot be more than 60 seconds in the future. `iat` and `exp` are in seconds; an assertion with them in milliseconds is refused.
+- **Before deploying**: every system that asks for a token this way (Issuer and Wallet Unit Service audit clients, issuance portal, DOME adapter, the Verifier's own audit client) must sign the `client_assertion` and the presentation with the key of its attestation's `cnf`, with `iat` and `exp` in seconds.
+
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
 ### Changed (EUD-386, version 3.8.0)
