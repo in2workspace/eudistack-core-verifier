@@ -14,8 +14,8 @@ import java.util.Optional;
  * {@code tenant} y {@code sessionId} se usan como AAD (additional authenticated data): el
  * ciphertext queda criptográficamente atado a esa sesión y tenant concretos, así que no puede
  * descifrarse (ni siquiera con la clave correcta) si se intenta reutilizar bajo un {@code tenant}
- * o {@code sessionId} distinto — una capa de refuerzo adicional sobre el filtro {@code WHERE
- * tenant = ?} de {@code SsoSessionJdbcRepository}.
+ * o {@code sessionId} distinto — una capa de refuerzo adicional sobre el esquema por tenant
+ * ({@code <slug>_verifier}) que aísla las sesiones de {@code SsoSessionJdbcRepository} (EUD-386).
  */
 public interface SsoCredentialCipherPort {
 
