@@ -1,5 +1,6 @@
 package es.in2.vcverifier.oauth2.domain.audit;
 
+import es.in2.vcverifier.oauth2.domain.model.AuthenticatedSystem;
 import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
 import es.in2.vcverifier.shared.domain.model.audit.AuditResult;
@@ -8,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -80,5 +82,47 @@ class SystemAuthenticationAuditEventsTest {
 
         // Assert
         assertTrue(entry.isEmpty());
+    }
+
+    @Test
+    void of_acceptedAttemptWithKnownAttestationType_carriesItInTheDetails() {
+        // Arrange & Act
+        AuditEntry entry = SystemAuthenticationAuditEvents.of(accepted("learcredential.machine.w3c.3")).orElseThrow();
+
+        // Assert
+        assertEquals(Map.of("client_id", "machine-1", "attestation_type", "learcredential.machine.w3c.3"),
+                entry.details());
+    }
+
+    @Test
+    void of_acceptedAttemptWithUnknownAttestationType_omitsIt() {
+        // Arrange & Act
+        AuditEntry entry = SystemAuthenticationAuditEvents.of(accepted(null)).orElseThrow();
+
+        // Assert
+        assertEquals(Map.of("client_id", "machine-1"), entry.details());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"invalid_proof_of_possession", "credential_revoked", "external_dependency_failure"})
+    void of_rejectedAttempt_carriesNothingOfTheAttestationEvenIfTheEventHasIt(String reason) {
+        // Arrange
+        OAuth2M2MAuditEvent rejected = OAuth2M2MAuditEvent.builder().clientId("machine-1").outcome("REJECT").reason(reason)
+                .authenticatedSystem(system("learcredential.machine.w3c.3")).build();
+
+        // Act
+        AuditEntry entry = SystemAuthenticationAuditEvents.of(rejected).orElseThrow();
+
+        // Assert
+        assertEquals(Map.of("client_id", "machine-1"), entry.details());
+    }
+
+    private static OAuth2M2MAuditEvent accepted(String attestationType) {
+        return OAuth2M2MAuditEvent.builder().clientId("machine-1").tenant("dome").outcome("ACCEPT")
+                .authenticatedSystem(system(attestationType)).build();
+    }
+
+    private static AuthenticatedSystem system(String attestationType) {
+        return new AuthenticatedSystem("machine-1", "a.example", "VATES-1", "urn:uuid:1", attestationType);
     }
 }

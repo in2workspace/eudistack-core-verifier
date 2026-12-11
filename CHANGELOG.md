@@ -6,11 +6,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-399)
+
+- **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.
+- **The `client_assertion` lives 5 minutes at most**: it must carry `iat`, `exp` must be after `iat`, `exp - iat` cannot exceed 300 seconds (not configurable), and `iat` cannot be more than 60 seconds in the future. `iat` and `exp` are in seconds; an assertion with them in milliseconds is refused.
+- **Before deploying**: every system that asks for a token this way (Issuer and Wallet Unit Service audit clients, issuance portal, DOME adapter, the Verifier's own audit client) must sign the `client_assertion` and the presentation with the key of its attestation's `cnf`, with `iat` and `exp` in seconds.
+
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
-### Security (EUD-401, version 3.6.1)
+### Security (EUD-401, version 3.7.1)
 
 - **A status list is accepted only when the issuer of the attestation signed it**: the signature of a Token Status List (SD-JWT) or a Bitstring Status List (W3C) was checked with any certificate the list itself carried, even a self-signed one, so whoever controlled the list's address could make a revoked attestation look valid. Now the certificate that signs the list must have the same holder (`organizationIdentifier`) as the attestation's issuer (`iss` or `issuer`); another certificate of the same holder is still accepted (rotation, single-use certificates of a QTSP). A Token Status List signed with the key of a DID, without `x5c`, is accepted only when that DID is the attestation's issuer. Otherwise the status cannot be told, as with a list whose signature does not verify, and the attestation is not valid. The chain of the list's certificate is still not validated (EUD-264).
+
+### Changed (EUD-390, version 3.7.0)
+
+- **EUD-390 — The Verifier compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.
+  - **Public mode** (no credentials, an outside clone or a PR from a fork): no GitHub Packages repository, no starter, only `src/main` and `src/test`; the audit trail is the no-op.
+  - **Full mode**: the starter in `auditImplementation` (its version is declared only there), the source sets `src/audit` (`StarterAuditTrailAdapter`, `VerifierAuditContextResolver` and `AuditContextFilterConfig`, `MachineAuditAccessTokenProvider`) and `src/auditTest` (their tests, `AuditContextFilterConfigTest` and `AuditOutboxFlowIT`), the `auditTest` task in `check`, and `bootJar` with the audit classes in `BOOT-INF/classes` and the starter in `BOOT-INF/lib`. JaCoCo and SonarCloud count `src/audit`; the SBOM includes the starter.
+- **EUD-390 — The audit trail never turns off in silence**: the no-op adapter logs a WARN when it is created, and with `auditoria.required=true` (`AUDIT_REQUIRED`, default `false`) the service does not start on it. With `auditoria.publisher.enabled=true` on a build without the adapter, `AuditAdapterGuard` stops the start-up and says so.
+- **EUD-390 — Dockerfile**: `ARG ENABLE_AUDIT`, empty by default (Gradle decides by the credentials), passed to Gradle as `-PenableAudit` only when it has a value. `GITHUB_ACTOR` and `GITHUB_TOKEN` stay empty by default and only in the build stage. `SKIP_TESTS=true` also skips `auditTest`.
+- **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
+
+**Deploy note (EUD-390):** the shared workflows are merged (in2workspace/eudistack-devops-workflows#7) and `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` point at their merge commit `9c891b0`. `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
+
+### Changed (EUD-397, version 3.6.1)
+
+- **Audit event `SystemAuthenticated` identifies the system**: in a `Success`, the actor keeps the `client_id` as its id and now carries what the verified attestation says of the system: the name (`mandatee.domain`, otherwise `mandatee.serviceName`), the organization (`mandator.organizationIdentifier`) and the attestation id (`id`, otherwise `jti`). The details carry `attestation_type`. What the attestation does not have is left out, and `Denied` and `Failure` carry nothing of it. A text the audit trail cannot hold (over 256 characters, with control or invisible characters, with more than four combining marks in a row, or shaped like a token) counts as missing, so it does not stop the token. The catalogue does not change.
+- **The Verifier's own provider is the only one that handles `client_credentials`**: a refused machine gets `invalid_client`, and an internal failure `server_error`.
 
 ### Added (version 3.6.0)
 

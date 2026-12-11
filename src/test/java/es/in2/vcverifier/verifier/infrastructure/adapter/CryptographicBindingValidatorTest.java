@@ -354,6 +354,53 @@ class CryptographicBindingValidatorTest {
         verifyNoInteractions(didService);
     }
 
+    @Test
+    void resolveHolderKey_cnfJwk_returnsCnfKeyWithoutReadingMandatee() throws Exception {
+        ECKey cnfKey = new ECKeyGenerator(Curve.P_256).generate();
+
+        SignedJWT vcJwt = mock(SignedJWT.class);
+        JWTClaimsSet vcClaims = mock(JWTClaimsSet.class);
+        when(vcJwt.getJWTClaimsSet()).thenReturn(vcClaims);
+        when(vcClaims.getClaim("cnf")).thenReturn(Map.of("jwk", cnfKey.toPublicJWK().toJSONObject()));
+
+        ECKey result = validator.resolveHolderKey(vcJwt);
+
+        assertEquals(cnfKey.toPublicJWK().computeThumbprint(), result.computeThumbprint());
+        verify(vcClaims, never()).getClaim("credentialSubject");
+        verifyNoInteractions(didService);
+    }
+
+    @Test
+    void resolveHolderKey_mandateeDidKeyWithoutCnf_returnsResolvedKey() throws Exception {
+        ECKey holderKey = new ECKeyGenerator(Curve.P_256).generate();
+
+        SignedJWT vcJwt = mock(SignedJWT.class);
+        JWTClaimsSet vcClaims = mock(JWTClaimsSet.class);
+        when(vcJwt.getJWTClaimsSet()).thenReturn(vcClaims);
+        when(vcClaims.getClaim("cnf")).thenReturn(null);
+        when(vcClaims.getClaim("vc")).thenReturn(Map.of(
+                "credentialSubject", Map.of("mandate", Map.of("mandatee", Map.of("id", "did:key:zMachine")))));
+        when(didService.resolvePublicKeyFromDid("did:key:zMachine")).thenReturn(holderKey.toECPublicKey());
+
+        ECKey result = validator.resolveHolderKey(vcJwt);
+
+        assertEquals(holderKey.toPublicJWK().computeThumbprint(), result.computeThumbprint());
+    }
+
+    @Test
+    void resolveHolderKey_noCnfNorDidMandatee_throwsInvalidScopeException() throws Exception {
+        SignedJWT vcJwt = mock(SignedJWT.class);
+        JWTClaimsSet vcClaims = mock(JWTClaimsSet.class);
+        when(vcJwt.getJWTClaimsSet()).thenReturn(vcClaims);
+        when(vcClaims.getClaim("cnf")).thenReturn(null);
+        when(vcClaims.getClaim("vc")).thenReturn(null);
+        when(vcClaims.getClaim("credentialSubject")).thenReturn(Map.of(
+                "mandate", Map.of("mandatee", Map.of("id", "urn:uuid:not-a-did"))));
+
+        assertThrows(InvalidScopeException.class, () -> validator.resolveHolderKey(vcJwt));
+        verifyNoInteractions(didService);
+    }
+
     // --- normalizeDid ---
 
     @Test

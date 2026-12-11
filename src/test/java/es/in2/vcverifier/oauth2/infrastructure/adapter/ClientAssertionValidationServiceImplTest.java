@@ -4,6 +4,7 @@ import es.in2.vcverifier.shared.crypto.JWTService;
 import com.nimbusds.jose.Payload;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.JtiTokenCache;
+import es.in2.vcverifier.shared.domain.exception.JWTClaimMissingException;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.ClientAssertionValidationServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +48,7 @@ class ClientAssertionValidationServiceImplTest {
         when(jwtService.extractClaimFromPayload(payloadMock,"aud")).thenReturn("authorization-server");
         when(jwtService.extractClaimFromPayload(payloadMock,"jti")).thenReturn(jti);
         when(jtiTokenCache.isJtiPresent(jti)).thenReturn(false);
-        when(jwtService.extractExpirationFromPayload(payloadMock)).thenReturn(System.currentTimeMillis() / 1000 + 3600);
+        givenLifetime(payloadMock, 120);
 
         boolean result = clientAssertionValidationService.verifyClientAssertionJWTClaims(clientId, payloadMock);
 
@@ -129,7 +130,7 @@ class ClientAssertionValidationServiceImplTest {
         when(backendConfig.getUrl()).thenReturn(canonical);
         when(jwtService.extractClaimFromPayload(mockPayload, "jti")).thenReturn(jti);
         when(jtiTokenCache.isJtiPresent(jti)).thenReturn(false);
-        when(jwtService.extractExpirationFromPayload(mockPayload)).thenReturn(System.currentTimeMillis() / 1000 + 3600);
+        givenLifetime(mockPayload, 120);
 
         assertTrue(clientAssertionValidationService.verifyClientAssertionJWTClaims(clientId, mockPayload));
     }
@@ -154,7 +155,7 @@ class ClientAssertionValidationServiceImplTest {
         when(backendConfig.getUrl()).thenReturn(canonical);
         when(jwtService.extractClaimFromPayload(mockPayload, "jti")).thenReturn(jti);
         when(jtiTokenCache.isJtiPresent(jti)).thenReturn(false);
-        when(jwtService.extractExpirationFromPayload(mockPayload)).thenReturn(System.currentTimeMillis() / 1000 + 3600);
+        givenLifetime(mockPayload, 120);
 
         assertTrue(clientAssertionValidationService.verifyClientAssertionJWTClaims(clientId, mockPayload));
     }
@@ -191,6 +192,104 @@ class ClientAssertionValidationServiceImplTest {
         boolean result = clientAssertionValidationService.verifyClientAssertionJWTClaims(clientId, mockPayload);
 
         assertFalse(result);
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_withoutIat_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        when(jwtService.extractExpirationFromPayload(mockPayload)).thenReturn(nowInSeconds() + 120);
+        when(jwtService.extractIssuedAtFromPayload(mockPayload))
+                .thenThrow(new JWTClaimMissingException("The 'iat' (issued at) claim is missing or invalid in the JWT payload."));
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_lifetimeOfExactlyFiveMinutes_shouldReturnTrue() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        givenLifetime(mockPayload, 300);
+
+        assertTrue(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_lifetimeAboveFiveMinutes_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        givenLifetime(mockPayload, 301);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_iatAndExpInMilliseconds_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long nowMillis = System.currentTimeMillis();
+        when(jwtService.extractIssuedAtFromPayload(mockPayload)).thenReturn(nowMillis);
+        when(jwtService.extractExpirationFromPayload(mockPayload)).thenReturn(nowMillis + 120_000);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_iatBeyondTheClockSkew_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long iat = nowInSeconds() + 120;
+        givenIssuedAtAndExpiration(mockPayload, iat, iat + 120);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_iatWithinTheClockSkew_shouldReturnTrue() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long iat = nowInSeconds() + 30;
+        givenIssuedAtAndExpiration(mockPayload, iat, iat + 120);
+
+        assertTrue(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_expEqualToIat_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        long iat = nowInSeconds() + 10;
+        givenIssuedAtAndExpiration(mockPayload, iat, iat);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    @Test
+    void verifyClientAssertionJWTClaims_iatInMillisecondsAndExpInSeconds_shouldReturnFalse() {
+        Payload mockPayload = givenValidClaimsUpToExpiration();
+        givenIssuedAtAndExpiration(mockPayload, System.currentTimeMillis(), nowInSeconds() + 120);
+
+        assertFalse(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, mockPayload));
+    }
+
+    private void givenIssuedAtAndExpiration(Payload payload, long iat, long exp) {
+        when(jwtService.extractIssuedAtFromPayload(payload)).thenReturn(iat);
+        when(jwtService.extractExpirationFromPayload(payload)).thenReturn(exp);
+    }
+
+    private static final String CLIENT_ID = "1234";
+
+    private Payload givenValidClaimsUpToExpiration() {
+        Payload mockPayload = mock(Payload.class);
+        when(jwtService.extractClaimFromPayload(mockPayload, "iss")).thenReturn(CLIENT_ID);
+        when(jwtService.extractClaimFromPayload(mockPayload, "sub")).thenReturn(CLIENT_ID);
+        when(jwtService.extractClaimFromPayload(mockPayload, "aud")).thenReturn("expectedAudience");
+        when(backendConfig.getUrl()).thenReturn("expectedAudience");
+        when(jwtService.extractClaimFromPayload(mockPayload, "jti")).thenReturn("jti-" + System.nanoTime());
+        return mockPayload;
+    }
+
+    private void givenLifetime(Payload payload, long seconds) {
+        long iat = nowInSeconds();
+        when(jwtService.extractIssuedAtFromPayload(payload)).thenReturn(iat);
+        when(jwtService.extractExpirationFromPayload(payload)).thenReturn(iat + seconds);
+    }
+
+    private static long nowInSeconds() {
+        return System.currentTimeMillis() / 1000;
     }
 
     @AfterEach

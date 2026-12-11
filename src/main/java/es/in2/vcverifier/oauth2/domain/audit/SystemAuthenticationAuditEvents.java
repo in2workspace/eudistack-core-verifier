@@ -4,6 +4,7 @@ import es.in2.vcverifier.oauth2.domain.model.OAuth2M2MAuditEvent;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEventType;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -39,13 +40,22 @@ public final class SystemAuthenticationAuditEvents {
         String resource = "system-client:" + event.getClientId();
         Map<String, Object> details = Map.of("client_id", event.getClientId());
         if (OUTCOME_ACCEPT.equals(event.getOutcome())) {
-            return Optional.of(AuditEntry.success(AuditEventType.SYSTEM_AUTHENTICATED, resource, details));
+            return Optional.of(AuditEntry.success(AuditEventType.SYSTEM_AUTHENTICATED, resource, acceptedDetails(event)));
         }
         if (!OUTCOME_REJECT.equals(event.getOutcome())) {
             return Optional.empty();
         }
         return catalogueReasonOf(event.getReason())
                 .map(reason -> AuditEntry.forReason(AuditEventType.SYSTEM_AUTHENTICATED, resource, reason, details));
+    }
+
+    private static Map<String, Object> acceptedDetails(OAuth2M2MAuditEvent event) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("client_id", event.getClientId());
+        if (event.getAuthenticatedSystem() != null && event.getAuthenticatedSystem().attestationType() != null) {
+            details.put("attestation_type", event.getAuthenticatedSystem().attestationType());
+        }
+        return details;
     }
 
     private static boolean isAcceptable(String clientId) {
