@@ -225,11 +225,15 @@ public class VpServiceImpl implements VpService {
                 .orElseThrow(() -> new CredentialException("Missing statusListCredential"));
         String statusListIndex = credential.field(rp.statusListIndexPath())
                 .orElseThrow(() -> new CredentialException("Missing statusListIndex"));
+        // EUD-401: the list must be signed by the issuer of the attestation.
+        String attestationIssuer = credential.field(credential.profile().issuerIdPath())
+                .orElseThrow(() -> new CredentialMappingException(
+                        "Missing issuer ID at profile path: " + credential.profile().issuerIdPath()));
 
         if (type == null) {
             for (CredentialStatusVerifier verifier : credentialStatusVerifiers) {
                 try {
-                    return !verifier.isRevoked(statusListCredential, statusListIndex, purpose);
+                    return !verifier.isRevoked(statusListCredential, statusListIndex, purpose, attestationIssuer);
                 } catch (Exception e) {
                     log.debug("Verifier {} couldn't handle credential status: {}",
                             verifier.getClass().getSimpleName(), e.getMessage());
@@ -245,7 +249,7 @@ public class VpServiceImpl implements VpService {
                 .orElseThrow(() -> new CredentialException("Unsupported credentialStatus.type: " + type));
 
         log.info("Validating credential revocation with {} verifier", type);
-        return !verifier.isRevoked(statusListCredential, statusListIndex, purpose);
+        return !verifier.isRevoked(statusListCredential, statusListIndex, purpose, attestationIssuer);
     }
 
     private void validateCredentialTypeWithIssuerCapabilities(List<IssuerCredentialsCapabilities> issuerCapabilitiesList, List<String> credentialTypes) {

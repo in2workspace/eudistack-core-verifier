@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
+### Security (EUD-401, version 3.7.1)
+
+- **A status list is accepted only when the issuer of the attestation signed it**: the signature of a Token Status List (SD-JWT) or a Bitstring Status List (W3C) was checked with any certificate the list itself carried, even a self-signed one, so whoever controlled the list's address could make a revoked attestation look valid. Now the certificate that signs the list must have the same holder (`organizationIdentifier`) as the attestation's issuer (`iss` or `issuer`); another certificate of the same holder is still accepted (rotation, single-use certificates of a QTSP). A Token Status List signed with the key of a DID, without `x5c`, is accepted only when that DID is the attestation's issuer. Otherwise the status cannot be told, as with a list whose signature does not verify, and the attestation is not valid. The chain of the list's certificate is still not validated (EUD-264).
+
 ### Changed (EUD-390, version 3.7.0)
 
 - **EUD-390 — The Verifier compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.

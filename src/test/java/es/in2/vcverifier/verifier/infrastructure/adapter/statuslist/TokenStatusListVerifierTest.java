@@ -125,13 +125,13 @@ class TokenStatusListVerifierTest {
     @Test
     void isRevoked_invalidIndex_throwsCredentialException() {
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "abc", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "abc", "revocation", "did:elsi:VATES-12345"));
     }
 
     @Test
     void isRevoked_negativeIndex_throwsCredentialException() {
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "-1", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "-1", "revocation", "did:elsi:VATES-12345"));
     }
 
     // --- HTTP failures ---
@@ -145,7 +145,7 @@ class TokenStatusListVerifierTest {
                 .thenReturn(mockResponse);
 
         assertThrows(FailedCommunicationException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", "did:elsi:VATES-12345"));
     }
 
     @Test
@@ -155,7 +155,7 @@ class TokenStatusListVerifierTest {
                 .thenThrow(new IOException("connection refused"));
 
         assertThrows(FailedCommunicationException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", "did:elsi:VATES-12345"));
     }
 
     // --- isStatusSet: 1-bit entries ---

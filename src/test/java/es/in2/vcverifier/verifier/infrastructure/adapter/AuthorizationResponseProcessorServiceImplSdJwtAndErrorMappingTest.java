@@ -123,7 +123,8 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
     private static final String SD_JWT_B64 =
             Base64.getEncoder().encodeToString(SD_JWT.getBytes(StandardCharsets.UTF_8));
     private static final Map<String, Object> REVOCABLE_CLAIMS =
-            Map.of("status", Map.of("status_list", Map.of("uri", "https://s/1", "idx", 5)));
+            Map.of("iss", "did:elsi:VATES-B12345678",
+                    "status", Map.of("status_list", Map.of("uri", "https://s/1", "idx", 5)));
 
     @Mock
     private CacheStore<OAuth2AuthorizationRequest> requestCache;
@@ -194,7 +195,7 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
     void sdJwt_notRevoked_issuesCode() {
         givenSuccessfulSdJwtLogin(REVOCABLE_CLAIMS);
         when(statusVerifier.supports("TokenStatusListEntry")).thenReturn(true);
-        when(statusVerifier.isRevoked("https://s/1", "5", "revocation")).thenReturn(false);
+        when(statusVerifier.isRevoked("https://s/1", "5", "revocation", "did:elsi:VATES-B12345678")).thenReturn(false);
 
         AuthResponseResult result = service.handleAuthResponse(STATE, SD_JWT_B64, TENANT);
 
@@ -216,7 +217,7 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
         givenVerifiedSdJwt(REVOCABLE_CLAIMS);
         givenOpenLoginWith();
         when(statusVerifier.supports("TokenStatusListEntry")).thenReturn(true);
-        when(statusVerifier.isRevoked("https://s/1", "5", "revocation")).thenReturn(true);
+        when(statusVerifier.isRevoked("https://s/1", "5", "revocation", "did:elsi:VATES-B12345678")).thenReturn(true);
 
         var ex = assertThrows(CredentialRevokedException.class,
                 () -> service.handleAuthResponse(STATE, SD_JWT_B64, TENANT));
@@ -250,7 +251,7 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
                 () -> service.handleAuthResponse(STATE, SD_JWT_B64, TENANT));
 
         assertTrue(ex.getMessage().contains("no CredentialStatusVerifier registered"));
-        verify(statusVerifier, never()).isRevoked(anyString(), anyString(), anyString());
+        verify(statusVerifier, never()).isRevoked(anyString(), anyString(), anyString(), any());
         verify(sse).sendValidationFailed(STATE, "CREDENTIAL_REVOKED", "The credential has been revoked");
         assertNoCodeIssued();
     }
@@ -270,7 +271,7 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
         givenVerifiedSdJwt(REVOCABLE_CLAIMS);
         givenOpenLoginWith();
         when(statusVerifier.supports("TokenStatusListEntry")).thenReturn(true);
-        when(statusVerifier.isRevoked("https://s/1", "5", "revocation")).thenThrow(statusFailure);
+        when(statusVerifier.isRevoked("https://s/1", "5", "revocation", "did:elsi:VATES-B12345678")).thenThrow(statusFailure);
 
         var ex = assertThrows(statusFailure.getClass(), () -> service.handleAuthResponse(STATE, SD_JWT_B64, TENANT));
 
@@ -290,7 +291,7 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
 
         service.handleAuthResponse(STATE, SD_JWT_B64, TENANT);
 
-        verify(statusVerifier, never()).isRevoked(anyString(), anyString(), anyString());
+        verify(statusVerifier, never()).isRevoked(anyString(), anyString(), anyString(), any());
     }
 
     private static Map<String, Object> claimsFor(String scenario) {

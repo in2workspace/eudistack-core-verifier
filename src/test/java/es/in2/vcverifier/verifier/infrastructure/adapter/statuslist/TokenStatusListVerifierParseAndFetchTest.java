@@ -67,6 +67,8 @@ class TokenStatusListVerifierParseAndFetchTest {
 
     private static final String DID = "did:key:zStatusListIssuer";
     private static final String URL = "https://example.com/status/1";
+    private static final String HOLDER = "VATES-B12345678";
+    private static final String ATTESTATION_ISSUER = "did:elsi:" + HOLDER;
 
     @Mock
     private DIDService didService;
@@ -99,7 +101,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         when(didService.resolvePublicKeyFromDid(DID)).thenReturn(ecKeyPair.getPublic());
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{(byte) 0x80}))));
 
-        var data = verifier.parseTokenStatusList(jwt);
+        var data = verifier.parseTokenStatusList(jwt, DID);
 
         assertEquals(DID, data.issuer());
         assertEquals(1, data.bitsPerEntry());
@@ -116,7 +118,7 @@ class TokenStatusListVerifierParseAndFetchTest {
                 claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{0x01}))));
         jwt.sign(new RSASSASigner(rsaPair.getPrivate()));
 
-        var data = verifier.parseTokenStatusList(jwt.serialize());
+        var data = verifier.parseTokenStatusList(jwt.serialize(), DID);
 
         assertEquals(1, data.bitsPerEntry());
     }
@@ -128,7 +130,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         when(didService.resolvePublicKeyFromDid(DID)).thenReturn(generator.generateKeyPair().getPublic());
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("signature verification failed (DID"));
     }
@@ -140,7 +142,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         when(didService.resolvePublicKeyFromDid(DID)).thenReturn(unsupportedKey);
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("unsupported key type: DSA"));
     }
@@ -150,7 +152,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         when(didService.resolvePublicKeyFromDid(DID)).thenThrow(new IllegalStateException("boom"));
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("signature verification error"));
     }
@@ -159,7 +161,7 @@ class TokenStatusListVerifierParseAndFetchTest {
     void parse_noX5cAndNonDidIssuer_throws() throws Exception {
         String jwt = signEc(claims("https://issuer.example", Map.of("bits", 1, "lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("no x5c header and no DID issuer"));
     }
@@ -168,14 +170,14 @@ class TokenStatusListVerifierParseAndFetchTest {
     void parse_noIssuer_throws() throws Exception {
         String jwt = signEc(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("no x5c header and no DID issuer"));
     }
 
     @Test
     void parse_malformedJwt_throws() {
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList("not-a-jwt"));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList("not-a-jwt", DID));
 
         assertTrue(ex.getMessage().contains("Error parsing"));
     }
@@ -184,10 +186,10 @@ class TokenStatusListVerifierParseAndFetchTest {
 
     @Test
     void parse_x5c_validSignature_returnsData() throws Exception {
-        X509Certificate cert = selfSigned(ecKeyPair);
+        X509Certificate cert = selfSigned(ecKeyPair, HOLDER);
         String jwt = signEcWithX5c(claims(null, Map.of("bits", 2, "lst", lst(new byte[]{0x40}))), cert);
 
-        var data = verifier.parseTokenStatusList(jwt);
+        var data = verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER);
 
         assertEquals(2, data.bitsPerEntry());
     }
@@ -196,10 +198,11 @@ class TokenStatusListVerifierParseAndFetchTest {
     void parse_x5c_signedWithOtherKey_throwsSignatureFailure() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
-        X509Certificate certOfOtherKey = selfSigned(generator.generateKeyPair());
+        X509Certificate certOfOtherKey = selfSigned(generator.generateKeyPair(), HOLDER);
         String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{1}))), certOfOtherKey);
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER));
 
         assertTrue(ex.getMessage().contains("(x5c)"));
     }
@@ -213,9 +216,93 @@ class TokenStatusListVerifierParseAndFetchTest {
 
         String serialized = jwt.serialize();
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(serialized));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(serialized, DID));
 
         assertTrue(ex.getMessage().contains("signature verification error"));
+    }
+
+    // --- EUD-401: the list must be signed by the issuer of the attestation ---
+
+    @Test
+    void parse_x5c_selfSignedWithoutHolder_isRejected() throws Exception {
+        X509Certificate selfSigned = selfSigned(ecKeyPair, null);
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))), selfSigned);
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER));
+
+        assertTrue(ex.getMessage().contains("not signed by the issuer of the attestation"));
+        assertTrue(ex.getMessage().contains("has no organizationIdentifier"));
+    }
+
+    @Test
+    void parse_x5c_certificateOfAnotherHolder_isRejected() throws Exception {
+        X509Certificate otherHolder = selfSigned(ecKeyPair, "VATES-A87654321");
+        String jwt = signEcWithX5c(claims(ATTESTATION_ISSUER, Map.of("bits", 1, "lst", lst(new byte[]{0}))),
+                otherHolder);
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER));
+
+        assertTrue(ex.getMessage().contains("belongs to VATES-A87654321"));
+    }
+
+    @Test
+    void parse_x5c_anotherCertificateOfTheSameHolder_isAccepted() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        ecKeyPair = generator.generateKeyPair(); // a rotated key: not the one of the attestation
+        X509Certificate rotated = selfSigned(ecKeyPair, HOLDER);
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{(byte) 0x80}))), rotated);
+
+        var data = verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER);
+
+        assertEquals((byte) 0x80, data.rawBytes()[0]);
+    }
+
+    @Test
+    void parse_x5c_attestationIssuerWithoutDidPrefix_isAccepted() throws Exception {
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))),
+                selfSigned(ecKeyPair, HOLDER));
+
+        var data = verifier.parseTokenStatusList(jwt, HOLDER);
+
+        assertEquals(1, data.bitsPerEntry());
+    }
+
+    @Test
+    void parse_didIssuerOtherThanTheAttestationIssuer_isRejectedWithoutResolvingIt() throws Exception {
+        String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{0}))));
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, "did:key:zAttestationIssuer"));
+
+        assertTrue(ex.getMessage().contains("not signed by the issuer of the attestation (DID: " + DID));
+        verifyNoInteractions(didService);
+    }
+
+    @Test
+    void parse_attestationWithoutIssuer_isRejected() throws Exception {
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))),
+                selfSigned(ecKeyPair, HOLDER));
+
+        var withoutIssuer = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, null));
+        var blankIssuer = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, " "));
+
+        assertTrue(withoutIssuer.getMessage().contains("the attestation has no issuer"));
+        assertTrue(blankIssuer.getMessage().contains("the attestation has no issuer"));
+    }
+
+    @Test
+    void isRevoked_listOfAnotherHolderWithTheEntryNotSet_isRejectedNotValid() throws Exception {
+        // A forged list that would clear a revoked attestation (issue reproduction, AC-02)
+        stubHttp(200, signEcWithX5c(claims(ATTESTATION_ISSUER, Map.of("bits", 1, "lst", lst(new byte[]{0}))),
+                selfSigned(ecKeyPair, null)));
+
+        assertThrows(StatusListCredentialException.class,
+                () -> verifier.isRevoked(URL, "0", "revocation", ATTESTATION_ISSUER));
     }
 
     // --- status_list claim validation ---
@@ -225,7 +312,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(new JWTClaimsSet.Builder().issuer(DID).build());
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'status_list'"));
     }
@@ -235,7 +322,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(new JWTClaimsSet.Builder().issuer(DID).claim("status_list", "text").build());
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'status_list'"));
     }
@@ -245,7 +332,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(claims(DID, Map.of("lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'bits'"));
     }
@@ -255,7 +342,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(claims(DID, Map.of("bits", "one", "lst", lst(new byte[]{1}))));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'bits'"));
     }
@@ -265,7 +352,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(claims(DID, Map.of("bits", 1)));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'lst'"));
     }
@@ -275,7 +362,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", "  ")));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'lst'"));
     }
@@ -285,7 +372,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", 42)));
 
-        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt));
+        var ex = assertThrows(StatusListCredentialException.class, () -> verifier.parseTokenStatusList(jwt, DID));
 
         assertTrue(ex.getMessage().contains("'lst'"));
     }
@@ -297,7 +384,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         stubHttp(200, signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{(byte) 0x80})))));
 
-        assertTrue(verifier.isRevoked(URL, "0", "revocation"));
+        assertTrue(verifier.isRevoked(URL, "0", "revocation", DID));
 
         verify(safeUrlValidator).validate(URL);
     }
@@ -307,7 +394,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         stubHttp(200, signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{(byte) 0x80})))));
 
-        assertFalse(verifier.isRevoked(URL, "1", "revocation"));
+        assertFalse(verifier.isRevoked(URL, "1", "revocation", DID));
 
         verify(safeUrlValidator).validate(URL);
     }
@@ -317,7 +404,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         doThrow(new SsrfProtectionException("Private network addresses are not allowed"))
                 .when(safeUrlValidator).validate(URL);
 
-        var ex = assertThrows(SsrfProtectionException.class, () -> verifier.isRevoked(URL, "0", "revocation"));
+        var ex = assertThrows(SsrfProtectionException.class, () -> verifier.isRevoked(URL, "0", "revocation", DID));
 
         assertTrue(ex.getMessage().contains("Private network"));
         verify(safeUrlValidator).validate(URL);
@@ -329,7 +416,7 @@ class TokenStatusListVerifierParseAndFetchTest {
         stubDidKey();
         stubHttp(200, signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{0})))));
 
-        var ex = assertThrows(CredentialException.class, () -> verifier.isRevoked(URL, "8", "revocation"));
+        var ex = assertThrows(CredentialException.class, () -> verifier.isRevoked(URL, "8", "revocation", DID));
 
         assertTrue(ex.getMessage().contains("statusListIndex out of range"));
         assertTrue(ex.getMessage().contains("totalEntries=8"));
@@ -339,7 +426,7 @@ class TokenStatusListVerifierParseAndFetchTest {
     void isRevoked_httpServerError_throwsFailedCommunication() throws Exception {
         stubHttp(500, "");
 
-        var ex = assertThrows(FailedCommunicationException.class, () -> verifier.isRevoked(URL, "0", "revocation"));
+        var ex = assertThrows(FailedCommunicationException.class, () -> verifier.isRevoked(URL, "0", "revocation", DID));
 
         assertTrue(ex.getMessage().contains("500"));
         verify(safeUrlValidator).validate(URL);
@@ -351,7 +438,7 @@ class TokenStatusListVerifierParseAndFetchTest {
                 .thenThrow(new InterruptedException("stop"));
 
         try {
-            assertThrows(FailedCommunicationException.class, () -> verifier.isRevoked(URL, "0", "revocation"));
+            assertThrows(FailedCommunicationException.class, () -> verifier.isRevoked(URL, "0", "revocation", DID));
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
@@ -419,8 +506,10 @@ class TokenStatusListVerifierParseAndFetchTest {
         return Base64URL.encode(out.toByteArray()).toString();
     }
 
-    private static X509Certificate selfSigned(KeyPair pair) throws Exception {
-        X500Principal subject = new X500Principal("CN=status-list-issuer");
+    private static X509Certificate selfSigned(KeyPair pair, String organizationIdentifier) throws Exception {
+        X500Principal subject = new X500Principal(organizationIdentifier == null
+                ? "CN=status-list-issuer"
+                : "CN=status-list-issuer, O=Test, OID.2.5.4.97=" + organizationIdentifier);
         ContentSigner signer = new JcaContentSignerBuilder("SHA256WithECDSA").setProvider("BC").build(pair.getPrivate());
         var builder = new JcaX509v3CertificateBuilder(subject, BigInteger.valueOf(System.nanoTime()),
                 new Date(System.currentTimeMillis() - 60_000), new Date(System.currentTimeMillis() + 3_600_000),
