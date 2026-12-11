@@ -15,7 +15,7 @@ Repo group: `com.eudistack` · current version: see `build.gradle`.
 ## Tech stack
 
 - **Java 25** (Gradle toolchain)
-- **Spring Boot 3.5.11** + **WebMvc** (servlet, not reactive)
+- **Spring Boot 3.5.16** + **WebMvc** (servlet, not reactive)
 - **PostgreSQL** (schema-per-tenant) via JPA / JDBC
 - **Flyway** for migrations
 - **Nimbus JOSE+JWT** + BouncyCastle for crypto
