@@ -42,7 +42,10 @@ class CertificatePolicyPropertiesTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "2", "2.16.", "2.16..724", "3.1.2", "2.016.724", "1.3.6.1.x", "OID 2.16.724"})
     void malformedOid_isRefusedWithTheListAndTheValue(String oid) {
-        assertThatThrownBy(() -> new CertificatePolicyProperties(List.of(oid), List.of()))
+        List<String> representative = List.of(oid);
+        List<String> accepted = List.of();
+
+        assertThatThrownBy(() -> new CertificatePolicyProperties(representative, accepted))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("representative")
                 .hasMessageContaining("'" + oid.trim() + "'");
@@ -50,9 +53,10 @@ class CertificatePolicyPropertiesTest {
 
     @Test
     void nullOid_isRefused() {
+        List<String> representative = List.of();
         List<String> withNull = new ArrayList<>(Arrays.asList("1.3.6.1.4.1.13177.10.1.2", null));
 
-        assertThatThrownBy(() -> new CertificatePolicyProperties(List.of(), withNull))
+        assertThatThrownBy(() -> new CertificatePolicyProperties(representative, withNull))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("entity-linked-accepted");
     }
