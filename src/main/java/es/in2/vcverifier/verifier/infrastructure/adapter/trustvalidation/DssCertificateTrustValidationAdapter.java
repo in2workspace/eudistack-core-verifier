@@ -75,8 +75,8 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
             }
             CertificateTrust qualification = DssReportTranslator.translate(objectMapper.readTree(response.body()),
                     clock.instant(), trustValidationProperties.maxListAge());
-            CertificateTrust trust = qualification instanceof CertificateTrust.Trusted
-                    ? CertificateTypeRule.apply(qualification, hasOrganizationIdentifier(certificate),
+            CertificateTrust trust = qualification instanceof CertificateTrust.Trusted trusted
+                    ? CertificateTypeRule.apply(trusted, hasOrganizationIdentifier(certificate),
                             policies(certificate), certificatePolicyProperties)
                     : qualification;
             log.info("event=trust_validation_done result={}", describe(trust));
@@ -132,12 +132,17 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
         if (extension == null) {
             return List.of();
         }
-        CertificatePolicies policies = CertificatePolicies.getInstance(
-                ASN1OctetString.getInstance(extension).getOctets());
-        return Arrays.stream(policies.getPolicyInformation())
-                .map(PolicyInformation::getPolicyIdentifier)
-                .map(ASN1ObjectIdentifier::getId)
-                .toList();
+        try {
+            CertificatePolicies policies = CertificatePolicies.getInstance(
+                    ASN1OctetString.getInstance(extension).getOctets());
+            return Arrays.stream(policies.getPolicyInformation())
+                    .map(PolicyInformation::getPolicyIdentifier)
+                    .map(ASN1ObjectIdentifier::getId)
+                    .toList();
+        } catch (IllegalArgumentException _) {
+            log.warn("event=certificate_policies_unreadable");
+            return List.of();
+        }
     }
 
     private static String describe(CertificateTrust trust) {

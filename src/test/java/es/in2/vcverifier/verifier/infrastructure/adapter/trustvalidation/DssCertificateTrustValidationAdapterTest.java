@@ -8,7 +8,9 @@ import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
+import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.DERUTF8String;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
 import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.asn1.x509.CertificatePolicies;
@@ -144,6 +146,22 @@ class DssCertificateTrustValidationAdapterTest {
     }
 
     @Test
+    void validate_entityLinkedWithMalformedPolicies_isRejectedAsRepresentative() throws Exception {
+        responseBody = passed("QC for eSig");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
+    }
+
+    @Test
+    void validate_personWithMalformedPolicies_isTrustedWithItsLevel() throws Exception {
+        responseBody = passed("QC for eSig");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(false), List.of()))
+                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("swk")));
+    }
+
+    @Test
     void validate_sealWithOrganizationIdentifier_isNotANaturalPerson() throws Exception {
         responseBody = passed("QC for eSeal with QSCD");
 
@@ -239,6 +257,21 @@ class DssCertificateTrustValidationAdapterTest {
 
     private static X509Certificate certificate(boolean withOrganizationIdentifier, String... policies)
             throws Exception {
+        if (policies.length == 0) {
+            return certificate(withOrganizationIdentifier, (ASN1Encodable) null);
+        }
+        return certificate(withOrganizationIdentifier, new CertificatePolicies(Arrays.stream(policies)
+                .map(policy -> new PolicyInformation(new ASN1ObjectIdentifier(policy)))
+                .toArray(PolicyInformation[]::new)));
+    }
+
+    private static X509Certificate certificateWithMalformedPolicies(boolean withOrganizationIdentifier)
+            throws Exception {
+        return certificate(withOrganizationIdentifier, new DERUTF8String("not a list of policies"));
+    }
+
+    private static X509Certificate certificate(boolean withOrganizationIdentifier, ASN1Encodable policies)
+            throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(256);
         KeyPair keyPair = generator.generateKeyPair();
@@ -251,11 +284,8 @@ class DssCertificateTrustValidationAdapterTest {
         JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
                 subject.build(), BigInteger.ONE, Date.from(NOW.minusSeconds(3600)), Date.from(NOW.plusSeconds(3600)),
                 subject.build(), keyPair.getPublic());
-        if (policies.length > 0) {
-            builder.addExtension(Extension.certificatePolicies, false, new CertificatePolicies(
-                    Arrays.stream(policies)
-                            .map(policy -> new PolicyInformation(new ASN1ObjectIdentifier(policy)))
-                            .toArray(PolicyInformation[]::new)));
+        if (policies != null) {
+            builder.addExtension(Extension.certificatePolicies, false, policies);
         }
         return new JcaX509CertificateConverter().getCertificate(
                 builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate())));

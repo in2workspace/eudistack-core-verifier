@@ -11,11 +11,8 @@ final class CertificateTypeRule {
     private CertificateTypeRule() {
     }
 
-    static CertificateTrust apply(CertificateTrust trust, boolean linkedToEntity, List<String> policies,
+    static CertificateTrust apply(CertificateTrust.Trusted trust, boolean linkedToEntity, List<String> policies,
                                   CertificatePolicyProperties lists) {
-        if (!(trust instanceof CertificateTrust.Trusted)) {
-            return trust;
-        }
         if (anyInBranches(policies, lists.representative())) {
             return new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE);
         }
