@@ -911,4 +911,53 @@ class AuthorizationResponseProcessorServiceImplTest {
         assertEquals("VP nonce does not match the cached nonce for the given state.", e.getMessage());
         verify(oAuth2AuthorizationService, never()).save(any());
     }
+
+    // ---- same-device wallet error response (OID4VP 1.0 section 8.5) ----
+
+    private OAuth2AuthorizationRequest boundRequest(String state) {
+        return OAuth2AuthorizationRequest.from(tenantBoundRequest(state, "n", "tenant-a"))
+                .additionalParameters(p -> p.put(BROWSER_BINDING_HASH, "bind-hash"))
+                .build();
+    }
+
+    @Test
+    void handleWalletError_accessDenied_buildsTheRpErrorUrlWithoutIssuingAnyCode() {
+        when(cacheStoreForOAuth2AuthorizationRequest.remove("st")).thenReturn(boundRequest("st"));
+
+        AuthResponseResult result = authorizationResponseProcessorService.handleWalletError("st", "access_denied", "tenant-a");
+
+        assertEquals("https://client.example.com/callback?error=access_denied"
+                + "&error_description=the+wallet+did+not+complete+the+presentation&state=st"
+                + "&iss=https%3A%2F%2Ftenant-a.example.com%2Fverifier", result.redirectUrl());
+        assertNull(result.authorizationCode());
+        assertEquals("bind-hash", result.browserBindingHash());
+        verify(oAuth2AuthorizationService, never()).save(any());
+    }
+
+    @Test
+    void handleWalletError_codeOutsideRfc6749_isPassedOnAsAccessDeniedAndNeverEchoed() {
+        when(cacheStoreForOAuth2AuthorizationRequest.remove("st")).thenReturn(boundRequest("st"));
+
+        AuthResponseResult result = authorizationResponseProcessorService.handleWalletError(
+                "st", "vp_formats_not_supported<img>", "tenant-a");
+
+        assertTrue(result.redirectUrl().contains("error=access_denied&"));
+        assertFalse(result.redirectUrl().contains("img"));
+    }
+
+    @Test
+    void handleWalletError_otherTenant_isRejected() {
+        when(cacheStoreForOAuth2AuthorizationRequest.remove("st")).thenReturn(boundRequest("st"));
+
+        assertThrows(LoginTenantMismatchException.class,
+                () -> authorizationResponseProcessorService.handleWalletError("st", "access_denied", "tenant-b"));
+    }
+
+    @Test
+    void handleWalletError_unknownLogin_isRejected() {
+        when(cacheStoreForOAuth2AuthorizationRequest.remove("st")).thenReturn(null);
+
+        assertThrows(NoSuchElementException.class,
+                () -> authorizationResponseProcessorService.handleWalletError("st", "access_denied", "tenant-a"));
+    }
 }

@@ -66,5 +66,7 @@ public class Constants {
     // EUD-252: browser-side close of a cross-device login (establishes the SSO session in the
     // browser that started the login, then redirects to the RP). Relative to the context path.
     public static final String LOGIN_COMPLETION_PATH = "/api/login/complete";
+    /** OID4VP 1.0 §8.2 / §13.3: query parameter of the same-device return that carries the Response Code. */
+    public static final String RESPONSE_CODE_PARAM = "response_code";
 
 }

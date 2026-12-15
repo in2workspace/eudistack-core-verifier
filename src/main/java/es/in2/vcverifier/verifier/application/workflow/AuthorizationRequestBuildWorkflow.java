@@ -93,9 +93,26 @@ public class AuthorizationRequestBuildWorkflow {
      * @return a Result with the signed JWT, openid4vp URL and nonce
      */
     public Result buildAuthorizationRequest(RegisteredClient registeredClient, String scope, String state, String accessProfile) {
+        return buildAuthorizationRequest(registeredClient, scope, state, UUID.randomUUID().toString(), accessProfile);
+    }
+
+    /**
+     * Builds the same-device variant of the request of a login that already has its cross-device (QR)
+     * request: same scope, DCQL query and {@code nonce}, but its own {@code state}, so the Response URI
+     * can tell which of the two requests the wallet answered (OID4VP 1.0 §13.3: the Verifier sends a
+     * request-id as {@code state}). The alias {@code state} is mapped back to the login by the caller.
+     *
+     * @param nonce the OID4VP nonce of the login (the same one the QR request carries)
+     */
+    public Result buildSameDeviceAuthorizationRequest(RegisteredClient registeredClient, String scope,
+                                                      String aliasState, String nonce, String accessProfile) {
+        return buildAuthorizationRequest(registeredClient, scope, aliasState, nonce, accessProfile);
+    }
+
+    private Result buildAuthorizationRequest(RegisteredClient registeredClient, String scope, String state,
+                                             String nonce, String accessProfile) {
         DcqlQuery dcqlQuery = applyAccessProfile(dcqlProfileResolver.resolve(scope), accessProfile);
 
-        String nonce = UUID.randomUUID().toString();
         String jwtPayload = buildJwtPayload(scope, state, nonce, dcqlQuery, registeredClient);
         String signedJwt = jwtService.issueJWTwithOI4VPType(jwtPayload);
 

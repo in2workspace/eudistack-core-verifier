@@ -4,6 +4,7 @@ import com.google.common.base.Ticker;
 import com.google.common.cache.CacheBuilder;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.LoginMethods;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.WalletRequestResult;
+import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.verifier.application.workflow.AuthorizationRequestBuildWorkflow;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
@@ -30,12 +32,14 @@ import static es.in2.vcverifier.shared.domain.util.Constants.ACCESS_PROFILE;
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_ESSENTIAL;
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_REQUESTED;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
+import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_METHODS;
 import static es.in2.vcverifier.shared.domain.util.Constants.VP_NONCE;
 import static es.in2.vcverifier.shared.domain.util.Constants.WALLET_AUTH_REQUEST;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -62,13 +66,14 @@ class LoginMethodsWorkflowTest {
     private BackendConfig backendConfig;
 
     private CacheStore<OAuth2AuthorizationRequest> cache;
+    private final CacheStore<SameDeviceLogin> sameDeviceCache = new CacheStore<>(10, TimeUnit.MINUTES);
     private LoginMethodsWorkflow workflow;
 
     @BeforeEach
     void setUp() {
         cache = new CacheStore<>(10, TimeUnit.MINUTES);
         workflow = new LoginMethodsWorkflow(cache, registeredClientRepository,
-                new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig));
+                new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig), sameDeviceCache);
         lenient().when(backendConfig.getLoginTimeoutSeconds()).thenReturn(120L);
     }
 
@@ -234,6 +239,89 @@ class LoginMethodsWorkflowTest {
         verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
     }
 
+    // ---- startSameDeviceWallet ----
+
+    private static final String SAME_DEVICE_URL = "openid4vp://?client_id=verifier&request_uri=https://verifier/oid4vp/r/sd";
+
+    @Test
+    void startSameDeviceWallet_boundBrowser_createsASecondRequestOfTheSameLoginAndLeavesTheQrOneAlone() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce",
+                BROWSER_BINDING_HASH, "bind-hash"));
+        RegisteredClient client = registeredClient();
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(client);
+        ArgumentCaptor<String> aliasState = ArgumentCaptor.forClass(String.class);
+        when(authorizationRequestBuildWorkflow.buildSameDeviceAuthorizationRequest(
+                eq(client), eq(SCOPE), aliasState.capture(), eq("vp-nonce"), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", SAME_DEVICE_URL, "sd", "vp-nonce"));
+
+        WalletRequestResult result = workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
+
+        assertThat(result).isInstanceOfSatisfying(WalletRequestResult.Created.class, created -> {
+            assertThat(created.authRequest()).isEqualTo(SAME_DEVICE_URL);
+            assertThat(created.expiresIn()).isBetween(119L, 120L);
+        });
+        // The wallet-facing state is a fresh random alias, not the login state, and it maps back to the login.
+        assertThat(aliasState.getValue()).isNotEqualTo(STATE).hasSizeGreaterThanOrEqualTo(22);
+        assertThat(sameDeviceCache.getIfPresent(aliasState.getValue())).isEqualTo(new SameDeviceLogin(STATE));
+        // The QR request is the one already in the login, unchanged.
+        assertThat(cache.getIfPresent(STATE).getAdditionalParameters()).containsEntry(WALLET_AUTH_REQUEST, AUTH_REQUEST);
+        verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
+    @Test
+    void startSameDeviceWallet_eachCallReturnsANewAlias() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce",
+                BROWSER_BINDING_HASH, "bind-hash"));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+        ArgumentCaptor<String> aliasState = ArgumentCaptor.forClass(String.class);
+        when(authorizationRequestBuildWorkflow.buildSameDeviceAuthorizationRequest(
+                any(), any(), aliasState.capture(), any(), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", SAME_DEVICE_URL, "sd", "vp-nonce"));
+
+        workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
+        workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
+
+        assertThat(aliasState.getAllValues()).doesNotHaveDuplicates().hasSize(2);
+    }
+
+    @Test
+    void startSameDeviceWallet_withoutTheBindingOfTheLogin_isRejectedAndCreatesNothing() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce",
+                BROWSER_BINDING_HASH, "bind-hash"));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+
+        assertThat(workflow.startSameDeviceWallet(STATE, TENANT, null)).isInstanceOf(WalletRequestResult.BindingRejected.class);
+        assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "another-browser"))
+                .isInstanceOf(WalletRequestResult.BindingRejected.class);
+        verify(authorizationRequestBuildWorkflow, never()).buildSameDeviceAuthorizationRequest(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void startSameDeviceWallet_loginWithoutBindingHash_isRejected() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce"));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+
+        assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash"))
+                .isInstanceOf(WalletRequestResult.BindingRejected.class);
+    }
+
+    @Test
+    void startSameDeviceWallet_unknownLoginOrAnotherTenant_isLoginNotFound() {
+        assertThat(workflow.startSameDeviceWallet("unknown", TENANT, "bind-hash"))
+                .isInstanceOf(WalletRequestResult.LoginNotFound.class);
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), BROWSER_BINDING_HASH, "bind-hash"));
+        assertThat(workflow.startSameDeviceWallet(STATE, "sandbox", "bind-hash"))
+                .isInstanceOf(WalletRequestResult.LoginNotFound.class);
+    }
+
+    @Test
+    void startSameDeviceWallet_loginWithoutTheWallet_isMethodNotOffered() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("x509"), BROWSER_BINDING_HASH, "bind-hash"));
+
+        assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash"))
+                .isInstanceOf(WalletRequestResult.MethodNotOffered.class);
+    }
+
     @Nested
     @DisplayName("pending login retention")
     class PendingLoginRetention {
@@ -255,7 +343,7 @@ class LoginMethodsWorkflowTest {
                     .ticker(ticker)
                     .build());
             workflow = new LoginMethodsWorkflow(cache, registeredClientRepository,
-                    new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig));
+                    new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig), sameDeviceCache);
         }
 
         @Test

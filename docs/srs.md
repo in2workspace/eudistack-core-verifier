@@ -267,7 +267,7 @@ No es obligatorio soportar ambos. El ecosistema define cual(es).
 | --- | --- | --- | --- |
 | HAIP-V2 | JAR con `request_uri` (Auth Request firmada) | MUST | PARCIAL |
 | HAIP-V3 | Response mode `direct_post.jwt` (con cifrado) | MUST | FALTA |
-| HAIP-V4 | Same-device: `redirect_uri` en respuesta HTTP | MUST | Por verificar |
+| HAIP-V4 | Same-device: `redirect_uri` en respuesta HTTP | MUST | OK (`POST /api/login/wallet/same-device` crea la request same-device; `POST /oid4vp/auth-response` responde `200 application/json {"redirect_uri": ".../api/login/complete?response_code=<code>"}`; el `response_code` es de un solo uso y exige la cookie `__Host-sso-tx` del login; el flujo QR cross-device no cambia) |
 
 **W3C Digital Credentials API (S5.2):**
 

@@ -101,6 +101,25 @@ class AuthorizationRequestBuildWorkflowTest {
     }
 
     @Test
+    @DisplayName("buildSameDeviceAuthorizationRequest() reuses the login nonce under its own state")
+    void buildSameDeviceAuthorizationRequest_keepsTheNonceAndUsesTheAliasState() {
+        when(dcqlProfileResolver.resolve("openid learcredential")).thenReturn(new DcqlQuery(List.of()));
+        when(cryptoComponent.getClientId()).thenReturn("did:key:z6Mk...");
+        when(backendConfig.getUrl()).thenReturn("https://verifier.example.com");
+        when(jwtService.issueJWTwithOI4VPType(anyString())).thenReturn("signed-jwt-content");
+
+        AuthorizationRequestBuildWorkflow.Result result = workflow.buildSameDeviceAuthorizationRequest(
+                createDummyClient("My Client"), "openid learcredential", "alias-state", "login-nonce", null);
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(jwtService).issueJWTwithOI4VPType(payload.capture());
+        assertThat(payload.getValue()).contains("\"nonce\":\"login-nonce\"").contains("\"state\":\"alias-state\"")
+                .contains("\"response_mode\":\"direct_post\"");
+        assertThat(result.openid4vpUrl()).startsWith("openid4vp://").contains("/oid4vp/r/" + result.requestId());
+        verify(cacheStoreForAuthorizationRequestJWT).add(eq(result.requestId()), any(AuthorizationRequestJWT.class));
+    }
+
+    @Test
     @DisplayName("buildAuthorizationRequest() delegates scope resolution to DcqlProfileResolver")
     void buildAuthorizationRequest_delegatesScopeResolution() {
         DcqlQuery dcqlQuery = new DcqlQuery(List.of(

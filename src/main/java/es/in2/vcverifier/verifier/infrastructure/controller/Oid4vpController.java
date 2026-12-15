@@ -1,5 +1,6 @@
 package es.in2.vcverifier.verifier.infrastructure.controller;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
@@ -7,6 +8,7 @@ import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
 import es.in2.vcverifier.shared.domain.exception.ResourceNotFoundException;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
+import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableException;
 import es.in2.vcverifier.sso.domain.model.SsoAuditEvent;
@@ -23,13 +25,18 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.STATE_MAX_LENGTH;
 import static es.in2.vcverifier.shared.domain.util.LogSanitizer.sanitize;
@@ -45,6 +52,7 @@ public class Oid4vpController {
     private final CacheStore<AuthorizationRequestJWT> cacheStoreForAuthorizationRequestJWT;
     private final AuthorizationResponseProcessorService authorizationResponseProcessorService;
     private final SsoLoginCompletionWorkflow ssoLoginCompletionWorkflow;
+    private final CacheStore<SameDeviceLogin> cacheStoreForSameDeviceLogin;
     private final SseEmitterStore sseEmitterStore;
     private final SsoAuditPort ssoAuditPort;
     private final ObjectMapper objectMapper;
@@ -69,31 +77,55 @@ public class Oid4vpController {
         return authorizationRequestJWT.authRequest();
     }
 
+    /** Body of the 200 answer to a same-device request (OpenID4VP 1.0 section 8.2). */
+    public record WalletResponse(@JsonProperty("redirect_uri") String redirectUri) {
+    }
+
     @Operation(
             summary = "Process authorization response from wallet",
-            description = "Receives the VP token and state from the wallet after credential presentation")
-    @ApiResponse(responseCode = "200", description = "Redirect URL for the wallet")
+            description = "Receives the VP token and state from the wallet after credential presentation, or an "
+                    + "error response (error, error_description). For a same-device request (created by "
+                    + "POST /api/login/wallet/same-device) the answer is a JSON body with redirect_uri "
+                    + "(OpenID4VP 1.0 section 8.2): the wallet must send the browser there. For any other "
+                    + "request the answer is an empty 200 and the login tab is notified over SSE.")
+    @ApiResponse(responseCode = "200", description = "Processed. Same-device: JSON with redirect_uri")
     @ApiResponse(responseCode = "400", description = "Invalid authorization response")
     @ApiResponse(responseCode = "401", description = "VP verification failed")
     @PostMapping("/auth-response")
-    @ResponseStatus(HttpStatus.OK)
-    public void handleAuthResponse(
+    public ResponseEntity<WalletResponse> handleAuthResponse(
             @Parameter(description = "OAuth2 state parameter", required = true)
             @RequestParam("state") @NotBlank @Size(max = STATE_MAX_LENGTH) String state,
-            @Parameter(description = "Verifiable Presentation token", required = true)
-            @RequestParam("vp_token") @NotBlank @Size(max = 65536) String vpToken,
+            @Parameter(description = "Verifiable Presentation token (absent in an error response)")
+            @RequestParam(name = "vp_token", required = false) @Size(max = 65536) String vpToken,
+            @Parameter(description = "Error code of an Authorization Error Response (same-device only)")
+            @RequestParam(name = "error", required = false) @Size(max = 64) String walletError,
+            @Parameter(description = "Error description of an Authorization Error Response, not passed on")
+            @RequestParam(name = "error_description", required = false) @Size(max = 1024) String errorDescription,
             HttpServletRequest request) {
 
         log.info("Processing auth response");
         log.debug("Oid4vpController -- handleAuthResponse -- Request params: state = {}, vpToken=[{} chars]",
-                sanitize(state), vpToken.length());
+                sanitize(state), vpToken == null ? 0 : vpToken.length());
 
         String tenant = TenantDomainFilter.getCurrentTenant(request);
         String correlationId = UUID.randomUUID().toString();
 
+        // A random state of a same-device request maps to its login; any other state is the login's own (QR).
+        // The alias is single use: the login is consumed by this answer, so the other request dies with it.
+        SameDeviceLogin sameDevice = cacheStoreForSameDeviceLogin.remove(state);
+        boolean sameDeviceRequest = sameDevice != null;
+        String loginState = sameDeviceRequest ? sameDevice.loginState() : state;
+
+        if (vpToken == null || vpToken.isBlank()) {
+            if (!sameDeviceRequest || walletError == null || walletError.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vp_token is required");
+            }
+            return walletErrorResponse(loginState, walletError, tenant, correlationId);
+        }
+
         AuthResponseResult result;
         try {
-            result = authorizationResponseProcessorService.handleAuthResponse(state, vpToken, tenant);
+            result = authorizationResponseProcessorService.handleAuthResponse(loginState, vpToken, tenant);
         } catch (Exception ex) {
             // ES-01: VP invalid or any processing failure → emit sso_establish_failed audit, then re-throw
             // The existing OID4VP error handling produces the access_denied response.
@@ -107,6 +139,17 @@ public class Oid4vpController {
                     Instant.now()
             ));
             throw ex;
+        }
+
+        if (sameDeviceRequest) {
+            // HAIP 1.0 section 5.1 / OpenID4VP 1.0 section 14.2: the wallet gets a redirect_uri with a fresh
+            // response_code. Nothing is sent over SSE: the code must reach only the wallet's browser.
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .cacheControl(CacheControl.noStore())
+                    .body(new WalletResponse(sameDeviceRedirect(loginState, tenant,
+                            () -> ssoLoginCompletionWorkflow.resolveSameDeviceRedirect(
+                                    tenant, result, () -> extractSubFromVpToken(vpToken), correlationId))));
         }
 
         // EUD-252: this request comes from the WALLET (possibly another device) — it never gets the
@@ -123,6 +166,30 @@ public class Oid4vpController {
             throw e;
         }
         sseEmitterStore.send(state, browserRedirect);
+        return ResponseEntity.ok().build();
+    }
+
+    private ResponseEntity<WalletResponse> walletErrorResponse(String loginState, String walletError, String tenant,
+                                                               String correlationId) {
+        AuthResponseResult errorResult =
+                authorizationResponseProcessorService.handleWalletError(loginState, walletError, tenant);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(CacheControl.noStore())
+                .body(new WalletResponse(sameDeviceRedirect(loginState, tenant,
+                        () -> ssoLoginCompletionWorkflow.resolveSameDeviceErrorRedirect(tenant, errorResult, correlationId))));
+    }
+
+    private String sameDeviceRedirect(String loginState, String tenant, Supplier<String> resolve) {
+        try {
+            return resolve.get();
+        } catch (LoginCompletionUnavailableException e) {
+            // Fail closed (code already revoked and audited): tell the login tab, never send the code.
+            sseEmitterStore.sendValidationFailed(loginState, "LOGIN_COMPLETION_UNAVAILABLE",
+                    "The login could not be completed, please try again");
+            log.warn("event=same_device_redirect_unavailable tenant={}", tenant);
+            throw e;
+        }
     }
 
     private String extractSubFromVpToken(String vpToken) {

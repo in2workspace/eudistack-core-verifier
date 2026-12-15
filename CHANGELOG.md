@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (login wait: 5 minutes)
+
+- **The wallet request of a login lives 300 seconds, not 120.** Property `verifier.backend.login-timeout-seconds`, environment variable `VERIFIER_OAUTH2_LOGIN_TIMEOUT_SECONDS` (default `300`). The SSE stream lives this time plus 30 seconds. The login UI must use the same value (`LOGIN_TIMEOUT_MS = 300_000`). The same-device `response_code` lives 60 seconds, always less than the login wait.
+
+### Added (same-device return, HAIP 1.0 section 5.1)
+
+- **The wallet gets a `redirect_uri` after a same-device presentation** (OpenID4VP 1.0 sections 8.2, 13.3 and 14.2). The login page asks for a same-device request with `POST /api/login/wallet/same-device?state=...` (it needs the `__Host-sso-tx` cookie of the login) and passes the returned `openid4vp://` URL to the wallet on the same device. The QR request is not changed. The wallet answers on `POST /oid4vp/auth-response` and gets `200 application/json` with `{"redirect_uri": "https://<verifier host>/api/login/complete?response_code=<code>"}`. The wallet must open it in the browser that started the login.
+- **`response_code`**: 256 bits from a CSPRNG, base64url, single use, valid for 60 seconds, stored only as a SHA-256 hash. `GET /api/login/complete?response_code=...` also needs the `__Host-sso-tx` cookie of the same login, compared in constant time. With a valid code and cookie it works as the existing close step: SSO session and 302 to the relying party with the authorization code. With a wrong, reused or expired code, or a missing or different cookie, there is no session, the authorization code is revoked and the user goes back to the relying party with `access_denied`. A wallet error response (`error=access_denied`, ...) on a same-device request also gets a `redirect_uri` that takes the browser back to the relying party with the OAuth error.
+- The QR (cross-device) request keeps its behaviour: empty `200` and the redirect to the login tab over SSE. The QR request and the same-device requests belong to the same login: the first one the wallet answers completes it and the others stop working. For a same-device request nothing is sent over SSE.
+
 ### Fixed (EUD-399)
 
 - **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.

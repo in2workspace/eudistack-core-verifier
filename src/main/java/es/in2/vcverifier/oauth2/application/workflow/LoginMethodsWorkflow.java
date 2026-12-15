@@ -1,5 +1,6 @@
 package es.in2.vcverifier.oauth2.application.workflow;
 
+import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.domain.model.LoginMethod;
 import lombok.RequiredArgsConstructor;
@@ -9,7 +10,11 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -19,8 +24,10 @@ import static es.in2.vcverifier.shared.domain.util.Constants.ACCESS_PROFILE;
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_ESSENTIAL;
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_REQUESTED;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
+import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_METHODS;
+import static es.in2.vcverifier.shared.domain.util.Constants.VP_NONCE;
 import static es.in2.vcverifier.shared.domain.util.Constants.WALLET_AUTH_REQUEST;
 import static es.in2.vcverifier.shared.domain.util.LogSanitizer.sanitize;
 
@@ -32,6 +39,9 @@ public class LoginMethodsWorkflow {
     private final CacheStore<OAuth2AuthorizationRequest> cacheStoreForOAuth2AuthorizationRequest;
     private final RegisteredClientRepository registeredClientRepository;
     private final WalletLoginWorkflow walletLoginWorkflow;
+    private final CacheStore<SameDeviceLogin> cacheStoreForSameDeviceLogin;
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     public record LoginMethods(List<String> methods, String essentialLevel) {
     }
@@ -42,6 +52,10 @@ public class LoginMethodsWorkflow {
         }
 
         record LoginNotFound() implements WalletRequestResult {
+        }
+
+        /** Same-device only: the request does not carry the browser-binding cookie of the login. */
+        record BindingRejected() implements WalletRequestResult {
         }
 
         record MethodNotOffered() implements WalletRequestResult {
@@ -79,6 +93,53 @@ public class LoginMethodsWorkflow {
             return new WalletRequestResult.LoginNotFound();
         }
         return new WalletRequestResult.Created(authRequest, secondsLeft(login));
+    }
+
+    /**
+     * Creates the same-device wallet request of an open login (OID4VP 1.0 §8.2, HAIP 1.0 §5.1). Only the
+     * browser that started the login may ask for it, proved by its {@code __Host-sso-tx} binding cookie:
+     * the wallet's answer sends the user back to THIS browser, so the login must belong to it.
+     * The QR request of the login is not touched. Each call returns a new request; all of them belong to
+     * the same login, so the first one answered wins and the others stop working.
+     *
+     * @param browserBindingHash SHA-256 (hex) of the request's binding cookie, or {@code null} when it has none
+     */
+    public WalletRequestResult startSameDeviceWallet(String state, String tenant, String browserBindingHash) {
+        // Creates the QR request if the login has none yet: it holds the OID4VP nonce both requests share.
+        WalletRequestResult qrRequest = startWallet(state, tenant);
+        if (!(qrRequest instanceof WalletRequestResult.Created created)) {
+            return qrRequest;
+        }
+        OAuth2AuthorizationRequest login = cacheStoreForOAuth2AuthorizationRequest.getIfPresent(state);
+        RegisteredClient registeredClient = login == null ? null
+                : registeredClientRepository.findByClientId(login.getClientId());
+        if (registeredClient == null || !(login.getAdditionalParameters().get(VP_NONCE) instanceof String nonce)) {
+            return new WalletRequestResult.LoginNotFound();
+        }
+        if (!isBoundTo(login, browserBindingHash)) {
+            log.warn("event=login_same_device_binding_rejected clientId={}", sanitize(login.getClientId()));
+            return new WalletRequestResult.BindingRejected();
+        }
+
+        String aliasState = newAliasState();
+        cacheStoreForSameDeviceLogin.add(aliasState, new SameDeviceLogin(state));
+        String authRequest = walletLoginWorkflow.startSameDevice(registeredClient, String.join(" ", login.getScopes()),
+                aliasState, nonce, (String) login.getAdditionalParameters().get(ACCESS_PROFILE));
+        log.info("event=login_same_device_request_created clientId={}", sanitize(login.getClientId()));
+        return new WalletRequestResult.Created(authRequest, created.expiresIn());
+    }
+
+    private static String newAliasState() {
+        byte[] bytes = new byte[16];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static boolean isBoundTo(OAuth2AuthorizationRequest login, String browserBindingHash) {
+        return browserBindingHash != null
+                && login.getAdditionalParameters().get(BROWSER_BINDING_HASH) instanceof String expected
+                && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                browserBindingHash.getBytes(StandardCharsets.UTF_8));
     }
 
     private OAuth2AuthorizationRequest withWalletRequest(OAuth2AuthorizationRequest login,
