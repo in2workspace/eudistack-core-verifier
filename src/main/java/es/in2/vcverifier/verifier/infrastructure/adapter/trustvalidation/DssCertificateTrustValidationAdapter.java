@@ -34,6 +34,7 @@ import java.time.Clock;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -76,8 +77,7 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
             CertificateTrust qualification = DssReportTranslator.translate(objectMapper.readTree(response.body()),
                     clock.instant(), trustValidationProperties.maxListAge());
             CertificateTrust trust = qualification instanceof CertificateTrust.Trusted trusted
-                    ? CertificateTypeRule.apply(trusted, hasOrganizationIdentifier(certificate),
-                            policies(certificate), certificatePolicyProperties)
+                    ? certificateType(trusted, certificate)
                     : qualification;
             log.info("event=trust_validation_done result={}", describe(trust));
             return trust;
@@ -127,21 +127,30 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
         return subject.getRDNs(ORGANIZATION_IDENTIFIER).length > 0;
     }
 
-    private static List<String> policies(X509Certificate certificate) {
+    private CertificateTrust certificateType(CertificateTrust.Trusted trusted, X509Certificate certificate) {
+        Optional<List<String>> policies = policies(certificate);
+        if (policies.isEmpty()) {
+            log.warn("event=certificate_policies_unreadable");
+            return new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE);
+        }
+        return CertificateTypeRule.apply(trusted, hasOrganizationIdentifier(certificate), policies.get(),
+                certificatePolicyProperties);
+    }
+
+    private static Optional<List<String>> policies(X509Certificate certificate) {
         byte[] extension = certificate.getExtensionValue(Extension.certificatePolicies.getId());
         if (extension == null) {
-            return List.of();
+            return Optional.of(List.of());
         }
         try {
             CertificatePolicies policies = CertificatePolicies.getInstance(
                     ASN1OctetString.getInstance(extension).getOctets());
-            return Arrays.stream(policies.getPolicyInformation())
+            return Optional.of(Arrays.stream(policies.getPolicyInformation())
                     .map(PolicyInformation::getPolicyIdentifier)
                     .map(ASN1ObjectIdentifier::getId)
-                    .toList();
+                    .toList());
         } catch (IllegalArgumentException _) {
-            log.warn("event=certificate_policies_unreadable");
-            return List.of();
+            return Optional.empty();
         }
     }
 

@@ -11,9 +11,22 @@ public record CertificatePolicyProperties(
         List<String> entityLinkedAccepted
 ) {
 
+    private static final String PREFIX = "verifier.certificate-login.certificate-policies.";
+
     public CertificatePolicyProperties {
         representative = validated("representative", representative);
         entityLinkedAccepted = validated("entity-linked-accepted", entityLinkedAccepted);
+        if (representative.isEmpty()) {
+            throw new IllegalArgumentException(PREFIX + "representative cannot be empty");
+        }
+        for (String accepted : entityLinkedAccepted) {
+            for (String excluded : representative) {
+                if (excluded.equals(accepted) || excluded.startsWith(accepted + ".")) {
+                    throw new IllegalArgumentException(PREFIX + "entity-linked-accepted '" + accepted
+                            + "' covers the representative policy '" + excluded + "'");
+                }
+            }
+        }
     }
 
     private static List<String> validated(String list, List<String> oids) {
@@ -23,8 +36,7 @@ public record CertificatePolicyProperties(
         List<String> trimmed = oids.stream().map(oid -> oid == null ? "" : oid.trim()).toList();
         for (String oid : trimmed) {
             if (!isOid(oid)) {
-                throw new IllegalArgumentException("verifier.certificate-login.certificate-policies." + list
-                        + " has a malformed OID: '" + oid + "'");
+                throw new IllegalArgumentException(PREFIX + list + " has a malformed OID: '" + oid + "'");
             }
         }
         return trimmed;

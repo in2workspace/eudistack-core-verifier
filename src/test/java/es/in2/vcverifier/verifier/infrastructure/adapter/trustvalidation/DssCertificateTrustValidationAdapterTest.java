@@ -154,11 +154,19 @@ class DssCertificateTrustValidationAdapterTest {
     }
 
     @Test
-    void validate_personWithMalformedPolicies_isTrustedWithItsLevel() throws Exception {
+    void validate_personWithMalformedPolicies_isRejectedAsRepresentative() throws Exception {
         responseBody = passed("QC for eSig");
 
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(false), List.of()))
-                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("swk")));
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
+    }
+
+    @Test
+    void validate_sealWithMalformedPolicies_isNotANaturalPerson() throws Exception {
+        responseBody = passed("QC for eSeal");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
     }
 
     @Test
