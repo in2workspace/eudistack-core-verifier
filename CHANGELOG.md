@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (EUD-402)
 
-- **Qualified signature certificates of a natural person linked to an entity can log in**: the certificate login refused as `certificate_not_natural_person` every certificate whose subject carried `organizationIdentifier` (OID 2.5.4.97), which also left out the corporate, professional body, public employee and representative certificates. Person or entity is now decided only by the DSS qualification: `QC for eSig with QSCD` is `high` with `amr` `hwk`, `QC for eSig` is `substantial` with `swk`, `QC for eSeal` is still `certificate_not_natural_person`, and a certificate without qualification is still `certificate_not_qualified`. The identity and the tokens do not change: the linked or represented entity does not reach the claims. The rule is global, for every tenant and client.
+- **Corporate, professional body and public employee certificates can log in; representative certificates cannot**: a certificate with `organizationIdentifier` is no longer refused as `certificate_not_natural_person`. Seals are still told apart by the DSS qualification. A `QC for eSig` certificate is rejected as `certificate_representative` (403) when one of its `certificatePolicies` is a representative policy, or when it carries `organizationIdentifier` without an accepted entity-linked policy. Level, identity and tokens do not change.
+- **New setting `verifier.certificate-login.certificate-policies`**: the `representative` and `entity-linked-accepted` OID lists, with defaults in `application.yaml`. An OID also matches its sub-branches; a malformed OID stops the startup.
+- **New reason `CertificateRepresentative`**: API code `certificate_representative` and `CertificateAuthentication` `Denied` audit event.
+- **Audit catalogue 2.6.0**. **Before deploying**: the Audit API must already run it; otherwise it rejects every event of the Verifier as `unknown_event_type`.
 
 ### Fixed (EUD-399)
 
