@@ -7,9 +7,16 @@ import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.port.CertificateTrustValidationPort;
+import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.CertificatePolicies;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.PolicyInformation;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -24,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.time.Clock;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -38,10 +46,12 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
 
     static final String VALIDATE_CERTIFICATE_PATH = "/services/rest/certificate-validation/validateCertificate";
     static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+    private static final ASN1ObjectIdentifier ORGANIZATION_IDENTIFIER = new ASN1ObjectIdentifier("2.5.4.97");
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final TrustValidationProperties trustValidationProperties;
+    private final CertificatePolicyProperties certificatePolicyProperties;
     private final Clock clock;
 
     @Override
@@ -63,8 +73,12 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
                 log.warn("event=trust_validation_failed status={}", response.statusCode());
                 return new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
             }
-            CertificateTrust trust = DssReportTranslator.translate(objectMapper.readTree(response.body()),
+            CertificateTrust qualification = DssReportTranslator.translate(objectMapper.readTree(response.body()),
                     clock.instant(), trustValidationProperties.maxListAge());
+            CertificateTrust trust = qualification instanceof CertificateTrust.Trusted
+                    ? CertificateTypeRule.apply(qualification, hasOrganizationIdentifier(certificate),
+                            policies(certificate), certificatePolicyProperties)
+                    : qualification;
             log.info("event=trust_validation_done result={}", describe(trust));
             return trust;
         } catch (InterruptedException _) {
@@ -106,6 +120,24 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
     private ObjectNode remoteCertificate(X509Certificate certificate) throws CertificateEncodingException {
         return objectMapper.createObjectNode()
                 .put("encodedCertificate", Base64.getEncoder().encodeToString(certificate.getEncoded()));
+    }
+
+    private static boolean hasOrganizationIdentifier(X509Certificate certificate) {
+        X500Name subject = X500Name.getInstance(certificate.getSubjectX500Principal().getEncoded());
+        return subject.getRDNs(ORGANIZATION_IDENTIFIER).length > 0;
+    }
+
+    private static List<String> policies(X509Certificate certificate) {
+        byte[] extension = certificate.getExtensionValue(Extension.certificatePolicies.getId());
+        if (extension == null) {
+            return List.of();
+        }
+        CertificatePolicies policies = CertificatePolicies.getInstance(
+                ASN1OctetString.getInstance(extension).getOctets());
+        return Arrays.stream(policies.getPolicyInformation())
+                .map(PolicyInformation::getPolicyIdentifier)
+                .map(ASN1ObjectIdentifier::getId)
+                .toList();
     }
 
     private static String describe(CertificateTrust trust) {

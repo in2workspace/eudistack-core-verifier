@@ -237,20 +237,37 @@ class CertificateLoginIT {
     }
 
     @Test
-    void representativeCertificate_logsInWithThePersonDataAndWithoutTheEntity() throws Exception {
+    void corporateCertificate_logsInWithThePersonDataAndWithoutTheEntity() throws Exception {
         X509Certificate personal = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
-        X509Certificate representative = DSS.answer(
-                TestCertificates.representative(PERSON, "VATES-Q0000000J"), DssStub.QC);
+        X509Certificate corporate = DSS.answer(TestCertificates.corporate(PERSON, "VATES-Q0000000J"), DssStub.QC);
 
         JsonNode personalToken = loginAndExchange(personal, "openid profile " + NUMBER_SCOPE);
-        JsonNode representativeToken = loginAndExchange(representative, "openid profile " + NUMBER_SCOPE);
+        JsonNode corporateToken = loginAndExchange(corporate, "openid profile " + NUMBER_SCOPE);
 
-        assertThat(representativeToken.path("acr").asText()).isEqualTo(SUBSTANTIAL);
-        assertThat(representativeToken.path("amr")).hasToString("[\"swk\"]");
+        assertThat(corporateToken.path("acr").asText()).isEqualTo(SUBSTANTIAL);
+        assertThat(corporateToken.path("amr")).hasToString("[\"swk\"]");
         for (String claim : List.of("sub", "given_name", "family_name", "name", "email", NUMBER_SCOPE)) {
-            assertThat(representativeToken.path(claim)).as(claim).isEqualTo(personalToken.path(claim));
+            assertThat(corporateToken.path(claim)).as(claim).isEqualTo(personalToken.path(claim));
         }
-        assertThat(representativeToken.toString()).doesNotContain("VATES-Q0000000J", "ENTIDAD DE PRUEBAS");
+        assertThat(corporateToken.toString()).doesNotContain("VATES-Q0000000J", "ENTIDAD DE PRUEBAS");
+    }
+
+    @Test
+    void representativeCertificate_isRejectedAsRepresentative() throws Exception {
+        X509Certificate certificate = DSS.answer(
+                TestCertificates.representative(PERSON, "VATES-Q0000000J"), DssStub.QC);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_representative");
+    }
+
+    @Test
+    void entityLinkedCertificateOfAnUnknownProvider_isRejectedAsRepresentative() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.entityLinked(PERSON, "VATES-Q0000000J",
+                TestCertificates.UNKNOWN_PROVIDER_CORPORATE_POLICY), DssStub.QC);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_representative");
     }
 
     @Test
