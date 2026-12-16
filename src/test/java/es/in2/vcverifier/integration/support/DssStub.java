@@ -36,6 +36,7 @@ public final class DssStub implements AutoCloseable {
 
     public static final Report QC_WITH_QSCD = Report.qualified("QC for eSig with QSCD");
     public static final Report QC = Report.qualified("QC for eSig");
+    public static final Report QC_FOR_SEAL = Report.qualified("QC for eSeal with QSCD");
     public static final Report REVOKED = Report.indeterminate("REVOKED_NO_POE");
     public static final Report EXPIRED = Report.indeterminate("OUT_OF_BOUNDS_NOT_REVOKED");
     public static final Report NO_CHAIN = Report.indeterminate("NO_CERTIFICATE_CHAIN_FOUND");

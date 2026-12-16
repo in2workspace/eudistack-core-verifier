@@ -51,7 +51,8 @@ class CertificateAuthenticationAuditTest {
 
     @ParameterizedTest
     @EnumSource(value = CertificateLoginReason.class, names = {"CERTIFICATE_MISSING", "CERTIFICATE_NOT_QUALIFIED",
-            "CERTIFICATE_NOT_NATURAL_PERSON", "CERTIFICATE_EXPIRED", "CERTIFICATE_REVOKED", "LEVEL_NOT_MET"})
+            "CERTIFICATE_NOT_NATURAL_PERSON", "CERTIFICATE_REPRESENTATIVE", "CERTIFICATE_EXPIRED",
+            "CERTIFICATE_REVOKED", "LEVEL_NOT_MET"})
     void rejected_catalogueDeniedReasons_areDenied(CertificateLoginReason reason) {
         CertificateAuthenticationAudit audit = CertificateAuthenticationAudit.rejected("cgcom", "corr-1", "portal",
                 reason, CERTIFICATE);
