@@ -3,6 +3,8 @@ import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.shared.domain.model.CredentialAuthentication;
 import es.in2.vcverifier.shared.domain.model.CertificateIdentity;
 import es.in2.vcverifier.shared.domain.model.CertificateAuthentication;
+import es.in2.vcverifier.verifier.domain.model.validation.SchemaProfile;
+import es.in2.vcverifier.verifier.domain.service.SchemaProfileRegistry;
 import es.in2.vcverifier.verifier.domain.service.CredentialValidator;
 import es.in2.vcverifier.verifier.domain.service.DcqlProfileResolver;
 import es.in2.vcverifier.verifier.domain.service.VpService;
@@ -118,6 +120,9 @@ class AuthorizationResponseProcessorServiceImplTest {
     private CredentialValidator credentialValidator;
 
     @Mock
+    private SchemaProfileRegistry schemaProfileRegistry;
+
+    @Mock
     private AuthorizationResponseProcessorServiceImpl authorizationResponseProcessorService;
 
     @BeforeEach
@@ -137,8 +142,11 @@ class AuthorizationResponseProcessorServiceImplTest {
                 credentialSchemaDispatcher,
                 credentialVerificationLogger,
                 dcqlProfileResolver,
-                credentialValidator
+                credentialValidator,
+                schemaProfileRegistry
         );
+        lenient().when(schemaProfileRegistry.findByConfigId("test-config-id")).thenReturn(Optional.of(new SchemaProfile(
+                "test-config-id", null, null, null, Set.of("authorization_code"), false, null, null)));
         lenient().when(backendConfig.getUrl()).thenReturn("http://localhost:8080");
         lenient().when(backendConfig.getAccessTokenExpirationSeconds()).thenReturn(900L);
         lenient().when(cryptoComponent.getClientId()).thenReturn("did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169");
@@ -260,7 +268,8 @@ class AuthorizationResponseProcessorServiceImplTest {
             AuthorizationResponseProcessorServiceImpl service = new AuthorizationResponseProcessorServiceImpl(
                     logins, codes, vpService, sdJwtVerificationService, new ObjectMapper(), registeredClientRepository,
                     oAuth2AuthorizationService, sseEmitterStore, backendConfig, cryptoComponent, java.util.List.of(),
-                    credentialSchemaDispatcher, credentialVerificationLogger, dcqlProfileResolver, credentialValidator);
+                    credentialSchemaDispatcher, credentialVerificationLogger, dcqlProfileResolver, credentialValidator,
+                    schemaProfileRegistry);
             String state = "race-" + round;
             String nonce = "race-nonce-" + round;
             String vpToken = createVpToken(nonce);

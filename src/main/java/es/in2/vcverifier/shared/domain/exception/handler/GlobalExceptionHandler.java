@@ -88,6 +88,16 @@ public class GlobalExceptionHandler {
                 "The credential is not active yet");
     }
 
+    @ExceptionHandler(CredentialNotEligibleException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public GlobalErrorMessage handleCredentialNotEligibleException(CredentialNotEligibleException ex, HttpServletRequest request) {
+        return errors.handleSafe(ex, request,
+                VerifierErrorTypes.CREDENTIAL_NOT_ELIGIBLE.getCode(),
+                "Credential not eligible",
+                HttpStatus.FORBIDDEN,
+                "The credential is not valid for logging in");
+    }
+
     @ExceptionHandler(IssuerNotAuthorizedException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public GlobalErrorMessage handleIssuerNotAuthorizedException(IssuerNotAuthorizedException ex, HttpServletRequest request) {

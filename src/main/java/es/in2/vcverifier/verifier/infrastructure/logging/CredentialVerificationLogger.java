@@ -1,6 +1,7 @@
 package es.in2.vcverifier.verifier.infrastructure.logging;
 
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.verifier.domain.exception.CredentialNotEligibleException;
 import es.in2.vcverifier.verifier.domain.port.CredentialVerificationLoggerPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,11 @@ public class CredentialVerificationLogger implements CredentialVerificationLogge
 
     @Override
     public void logVerifiedError(String configurationId, Throwable error) {
+        if (error instanceof CredentialNotEligibleException) {
+            log.warn("event={} tenant={} configurationId={} outcome=error errorType={} reason={}",
+                    EVENT, currentTenant(), safe(configurationId), errorType(error), CredentialNotEligibleException.REASON);
+            return;
+        }
         log.warn("event={} tenant={} configurationId={} outcome=error errorType={}",
                 EVENT, currentTenant(), safe(configurationId), errorType(error));
     }
