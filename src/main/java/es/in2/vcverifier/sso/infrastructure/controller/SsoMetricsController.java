@@ -1,7 +1,7 @@
 package es.in2.vcverifier.sso.infrastructure.controller;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.domain.model.SsoTenantMetrics;
 import es.in2.vcverifier.sso.domain.port.SsoMetricsPort;
 import jakarta.servlet.http.HttpServletRequest;
@@ -47,7 +47,7 @@ public class SsoMetricsController {
                     "Tenant context not available in authentication");
         }
 
-        String requestTenant = TenantDomainFilter.getCurrentTenant(request);
+        String requestTenant = VerifierTenantDomainFilter.getCurrentTenant(request);
         if (requestTenant != null && !authTenant.equalsIgnoreCase(requestTenant)) {
             log.warn("event=sso_metrics_cross_tenant_blocked authTenant={} requestTenant={}",
                     authTenant, requestTenant);

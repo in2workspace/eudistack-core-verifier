@@ -1,6 +1,6 @@
 package es.in2.vcverifier.verifier.infrastructure.logging;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.verifier.domain.port.CredentialVerificationLoggerPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -34,7 +34,7 @@ public class CredentialVerificationLogger implements CredentialVerificationLogge
         try {
             ServletRequestAttributes attributes =
                     (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-            return safe(attributes == null ? null : TenantDomainFilter.getCurrentTenant(attributes.getRequest()));
+            return safe(attributes == null ? null : VerifierTenantDomainFilter.getCurrentTenant(attributes.getRequest()));
         } catch (Exception ex) {
             log.debug("Unable to resolve tenant domain from request context. Falling back to unknown", ex);
             return UNKNOWN;

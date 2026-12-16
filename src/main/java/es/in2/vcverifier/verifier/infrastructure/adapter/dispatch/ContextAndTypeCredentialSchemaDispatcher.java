@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.verifier.domain.exception.BumpedFormatTemporarilyDisabledException;
 import es.in2.vcverifier.verifier.domain.exception.InvalidCredentialTypeException;
 import es.in2.vcverifier.verifier.domain.exception.LegacyFormatSunsetClosedException;
@@ -165,7 +165,7 @@ public class ContextAndTypeCredentialSchemaDispatcher implements CredentialSchem
                 return UNKNOWN_TENANT;
             }
             HttpServletRequest request = attributes.getRequest();
-            String tenantDomain = TenantDomainFilter.getCurrentTenant(request);
+            String tenantDomain = VerifierTenantDomainFilter.getCurrentTenant(request);
             return tenantDomain == null || tenantDomain.isBlank() ? UNKNOWN_TENANT : tenantDomain;
         } catch (Exception ex) {
             log.debug("Unable to resolve tenant domain from request context. Falling back to unknown", ex);

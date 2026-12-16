@@ -1,6 +1,6 @@
 package es.in2.vcverifier.verifier.infrastructure.audit;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEntry;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEventType;
 import es.in2.vcverifier.shared.domain.model.audit.AuditResult;
@@ -61,7 +61,7 @@ public class AuthenticationAuditTrailAdapter implements AuthenticationAuditPort 
 
     private static String requestTenant() {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
-            return TenantDomainFilter.getCurrentTenant(attributes.getRequest());
+            return VerifierTenantDomainFilter.getCurrentTenant(attributes.getRequest());
         }
         return null;
     }

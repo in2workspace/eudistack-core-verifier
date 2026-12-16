@@ -21,7 +21,7 @@ import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
 import es.in2.vcverifier.sso.domain.model.SsoTtlRange;
 import es.in2.vcverifier.shared.crypto.DIDService;
 import es.in2.vcverifier.shared.crypto.JWTService;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
 import es.in2.vcverifier.verifier.application.workflow.AuthorizationRequestBuildWorkflow;
 import es.in2.vcverifier.verifier.application.workflow.ReuseSsoSessionWorkflow;
@@ -192,7 +192,7 @@ public class CustomAuthorizationRequestConverter implements AuthenticationConver
     }
 
     private LoginBinding bindLogin(HttpServletRequest request) {
-        return new LoginBinding(TenantDomainFilter.getCurrentTenant(request),
+        return new LoginBinding(VerifierTenantDomainFilter.getCurrentTenant(request),
                 ssoBrowserBindingCookie.bind(request));
     }
 
@@ -219,7 +219,7 @@ public class CustomAuthorizationRequestConverter implements AuthenticationConver
             log.debug("event=sso_reuse_skipped clientId={} reason=prompt_login", clientId);
             return;
         }
-        String tenant = TenantDomainFilter.getCurrentTenant(request);
+        String tenant = VerifierTenantDomainFilter.getCurrentTenant(request);
         if (tenant == null || tenant.isBlank()) {
             if (prompt.isNone()) {
                 throw oidcErrorRedirect(LOGIN_REQUIRED, LOGIN_REQUIRED_DESCRIPTION, authorizationContext);
@@ -535,7 +535,7 @@ public class CustomAuthorizationRequestConverter implements AuthenticationConver
         Set<String> requestedScopes = scopesOf(authorizationContext.scope());
         boolean attestationRequested = dcqlProfileResolver.requestsAttestation(requestedScopes);
         List<LoginMethod> loginMethods = resolveLoginMethods(registeredClient,
-                TenantDomainFilter.getCurrentTenant(request), parameters.requestedLevel(), requestedScopes);
+                VerifierTenantDomainFilter.getCurrentTenant(request), parameters.requestedLevel(), requestedScopes);
         if (loginMethods.isEmpty()) {
             throw noLoginMethod(registeredClient, attestationRequested, errorContext);
         }

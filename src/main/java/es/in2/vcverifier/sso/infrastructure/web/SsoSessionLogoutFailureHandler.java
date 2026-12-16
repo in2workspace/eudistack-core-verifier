@@ -1,6 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.web;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.domain.model.SsoAuditEvent;
 import es.in2.vcverifier.sso.domain.port.SsoAuditPort;
 import jakarta.servlet.ServletException;
@@ -73,7 +73,7 @@ public class SsoSessionLogoutFailureHandler implements AuthenticationFailureHand
         String clientId = request.getParameter("client_id");
 
         try {
-            String tenant = TenantDomainFilter.getCurrentTenant(request);
+            String tenant = VerifierTenantDomainFilter.getCurrentTenant(request);
 
             auditPort.publish(SsoAuditEvent.builder()
                     .eventType(SsoAuditEvent.EventType.SSO_LOGOUT_REJECTED)

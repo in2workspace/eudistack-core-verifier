@@ -1,6 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.controller;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.model.PendingSsoLogin;
 import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
@@ -44,7 +44,7 @@ class SsoLoginCompletionControllerTest {
     @BeforeEach
     void setUp() {
         request = new MockHttpServletRequest();
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a");
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a");
         response = new MockHttpServletResponse();
     }
 

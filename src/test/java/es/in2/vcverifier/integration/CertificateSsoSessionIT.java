@@ -1,5 +1,6 @@
 package es.in2.vcverifier.integration;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.integration.support.DssStub;
@@ -33,9 +34,6 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.util.UriComponentsBuilder;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.temporal.ChronoUnit;
 import java.time.Instant;
@@ -65,7 +63,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "verifier.dcql.profiles.learcredential.credentials[0].meta.vct-values[0]=learcredential.employee.w3c.4",
         "verifier.dcql.profiles.learcredential.assurance-level=substantial"
 })
-@Testcontainers
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class CertificateSsoSessionIT {
@@ -86,22 +83,11 @@ class CertificateSsoSessionIT {
     private static final String SESSION_COOKIE = "__Secure-sso-" + TENANT;
     private static final Person PERSON = new Person("99999999R", "JOSE ANTONIO", "GARCIA FERNANDEZ", "jgarcia@example.com");
 
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("vcverifier")
-            .withUsername("test")
-            .withPassword("test");
 
     private static final DssStub DSS = new DssStub();
 
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
         registry.add("verifier.trust-validation.url", DSS::url);
         registry.add("verifier.backend.local-files.sso-config-path", CertificateSsoSessionIT::ssoConfig);
     }
@@ -117,8 +103,8 @@ class CertificateSsoSessionIT {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    /** Superuser on <TENANT>_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin(TENANT);
 
     @MockitoBean
     private TenantConfigPort tenantConfigPort;
@@ -165,7 +151,7 @@ class CertificateSsoSessionIT {
     void sessionColumnsChangedInTheDatabase_doNotChangeTheReuseDecision() throws Exception {
         X509Certificate software = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
         loginWithCertificate(FIRST_CLIENT, software);
-        jdbcTemplate.update("UPDATE sso_session SET acr = ? WHERE tenant = ?", HIGH, TENANT);
+        jdbcTemplate.update("UPDATE sso_session SET acr = ?", HIGH);
 
         Login login = authorize(SECOND_CLIENT, "openid profile", Map.of("claims", ESSENTIAL_HIGH));
 
@@ -321,7 +307,7 @@ class CertificateSsoSessionIT {
 
     private Integer activeSessions() {
         return jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM sso_session WHERE tenant = ? AND state = 'ACTIVE'", Integer.class, TENANT);
+                "SELECT count(*) FROM sso_session WHERE state = 'ACTIVE'", Integer.class);
     }
 
     private static RequestPostProcessor origin(String host, int localPort) {

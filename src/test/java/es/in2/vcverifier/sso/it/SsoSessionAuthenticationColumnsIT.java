@@ -1,5 +1,7 @@
 package es.in2.vcverifier.sso.it;
 
+import es.in2.vcverifier.support.TenancyTestDatabase;
+import es.in2.vcverifier.support.WithTenant;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.oauth2.infrastructure.filter.CustomErrorResponseHandler;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
@@ -20,12 +22,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -43,29 +40,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "verifier.frontend.portalUrl=https://localhost",
         "spring.security.oauth2.authorizationserver.endpoint.authorization-uri-validation=false"
 })
-@Testcontainers
 @ActiveProfiles("test")
+@WithTenant("tenant-a")
 class SsoSessionAuthenticationColumnsIT {
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",      postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.flyway.url",          postgres::getJdbcUrl);
-        registry.add("spring.flyway.user",         postgres::getUsername);
-        registry.add("spring.flyway.password",     postgres::getPassword);
-    }
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    /** Superuser on tenant-a_verifier: the application pool only reaches it inside a tenant (EUD-386). */
+    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin("tenant-a");
 
     @Autowired
     private SsoSessionJdbcRepository sessionRepository;
@@ -150,8 +132,8 @@ class SsoSessionAuthenticationColumnsIT {
         String id = UUID.randomUUID().toString();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
-                INSERT INTO sso_session (id, tenant, holder_hash, established_at, expires_at, last_used_at, state)
-                VALUES (?, 'tenant-a', ?, ?, ?, ?, 'TERMINATED')
+                INSERT INTO sso_session (id, holder_hash, established_at, expires_at, last_used_at, state)
+                VALUES (?, ?, ?, ?, ?, 'TERMINATED')
                 """, id, "holder-" + id, now, now.plusHours(8), now);
         return id;
     }

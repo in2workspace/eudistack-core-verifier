@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.LoginMethods;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.WalletRequestResult;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +45,7 @@ class LoginMethodsControllerTest {
     @BeforeEach
     void setUp() {
         request = mock(HttpServletRequest.class);
-        lenient().when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(TENANT);
+        lenient().when(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(TENANT);
         lenient().when(request.getRequestURI()).thenReturn(METHODS_PATH);
     }
 

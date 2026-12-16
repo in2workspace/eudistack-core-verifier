@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.application.workflow;
 
+import com.eudistack.tenancy.web.TenantContext;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationContext;
 import es.in2.vcverifier.shared.domain.model.AuthenticationResult;
 import es.in2.vcverifier.shared.domain.model.LoginMethod;
@@ -241,10 +242,14 @@ public class ReuseSsoSessionWorkflowImpl implements ReuseSsoSessionWorkflow {
         // recordClientActivity es un upsert idempotente, por lo que el mismo cadencing que
         // el touch de last_used_at es suficiente para mantener sso_session_client al día.
         if (Duration.between(session.getLastUsedAt(), now).compareTo(THROTTLE_INTERVAL) >= 0) {
+            // EUD-386: the common pool is not an Executor bean, so the SDK does not carry the tenant to it:
+            // the task binds it again, or its transaction would not reach <slug>_verifier.
             CompletableFuture.runAsync(() -> {
                 try {
-                    sessionRepository.updateLastUsedAt(sessionId, tenantSlug, now);
-                    sessionRepository.recordClientActivity(sessionId, tenantSlug, clientId);
+                    TenantContext.runWithTenant(tenantSlug, () -> {
+                        sessionRepository.updateLastUsedAt(sessionId, tenantSlug, now);
+                        sessionRepository.recordClientActivity(sessionId, tenantSlug, clientId);
+                    });
                 } catch (Exception ex) {
                     // Class names only at WARN (a driver message may echo the full session id);
                     // the throwable goes to DEBUG.

@@ -1,6 +1,6 @@
 package es.in2.vcverifier.oauth2.infrastructure.config;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.config.properties.CertificateLoginProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -83,7 +83,7 @@ class PublicCorsConfigTest {
     @DisplayName("Certificate login allows only the login origin of its tenant, with credentials, POST, JSON and X-Tenant")
     void getCorsConfiguration_certificateLogin_allowsOnlyTheLoginOriginOfItsTenant() {
         MockHttpServletRequest request = certificateLoginRequest();
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
 
         CorsConfiguration corsConfig = corsSource.getCorsConfiguration(request);
 
@@ -102,7 +102,7 @@ class PublicCorsConfigTest {
     @DisplayName("Certificate login allows no origin for a tenant without certificate login")
     void getCorsConfiguration_certificateLoginOfATenantWithoutIt_allowsNoOrigin() {
         MockHttpServletRequest request = certificateLoginRequest();
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, "dome");
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "dome");
 
         CorsConfiguration corsConfig = corsSource.getCorsConfiguration(request);
 

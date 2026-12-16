@@ -1,6 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.web;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.application.service.HashingService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,7 +24,7 @@ class SsoBrowserBindingCookieTest {
     void setUp() {
         bindingCookie = new SsoBrowserBindingCookie(hashingService, new SsoSessionCookieFactory());
         request = new MockHttpServletRequest();
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, TENANT);
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, TENANT);
     }
 
     @Test
@@ -69,7 +69,7 @@ class SsoBrowserBindingCookieTest {
     @Test
     void bind_noTenant_stillBinds() {
         // Given
-        request.removeAttribute(TenantDomainFilter.TENANT_ATTRIBUTE);
+        request.removeAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE);
 
         // When / Then
         assertThat(bindingCookie.bind(request)).isNotNull();

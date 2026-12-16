@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.persistence;
 
+import es.in2.vcverifier.support.WithTenant;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -28,6 +29,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -36,11 +38,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@WithTenant("tenant-a")
 class SsoSessionJdbcRepositoryTest {
 
     private static final String TENANT = "tenant-a";
@@ -97,8 +101,8 @@ class SsoSessionJdbcRepositoryTest {
 
             // Assert
             assertThat(saved).isEqualTo(session);
-            // No per-tenant search_path switch: isolation comes from the `tenant` column
-            // filter already present in every query, not from a schema-per-tenant search_path.
+            // No search_path statement here: the SDK pool sets role and search_path of the tenant
+            // on the first statement of the transaction (EUD-386).
             verify(connection, never()).prepareStatement(contains("search_path"));
 
             InOrder order = inOrder(connection, preparedStatement);
@@ -222,7 +226,7 @@ class SsoSessionJdbcRepositoryTest {
         @Test
         void findActiveById_returnsEmptyAndRollsBack_whenSqlExceptionOccurs() throws SQLException {
             // Arrange: 1st prepareStatement is the statement_timeout set_config, 2nd is the
-            // business SELECT (no per-tenant search_path statement anymore — see NFR-S-149/H-10).
+            // business SELECT (the SDK pool, not this class, sets the tenant search_path — EUD-386).
             when(connection.prepareStatement(anyString()))
                     .thenReturn(preparedStatement)
                     .thenThrow(new SQLException("connection reset", "08006"));
@@ -238,7 +242,7 @@ class SsoSessionJdbcRepositoryTest {
     }
 
     @Nested
-    @DisplayName("findById — no tenant filter (AC-04)")
+    @DisplayName("findById — the schema of the bound tenant (AC-04, EUD-386)")
     class FindByIdTests {
 
         @Test
@@ -333,6 +337,48 @@ class SsoSessionJdbcRepositoryTest {
             assertThat(updated).isEqualTo(1);
             verify(connection).commit();
             verify(connection, never()).rollback();
+        }
+    }
+
+    @Nested
+    @DisplayName("tenant of the transaction (EUD-386)")
+    class TenantGuardTests {
+
+        @BeforeEach
+        void noDatabaseExpected() {
+            // These cases must never open a connection: drop the shared stubs of the outer setUp.
+            reset(dataSource, connection);
+        }
+
+        @Test
+        void anyOperation_forATenantOtherThanTheBoundOne_failsBeforeTouchingTheDatabase() throws SQLException {
+            SsoSessionId sessionId = SsoSessionId.generate();
+
+            assertThatThrownBy(() -> repository.findActiveById(sessionId, "tenant-b"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("not the tenant of the transaction");
+            verify(dataSource, never()).getConnection();
+        }
+
+        @Test
+        void anyOperation_withoutABoundTenant_failsBeforeTouchingTheDatabase() throws Exception {
+            SsoSession session = SsoSession.establish(TENANT, HOLDER_HASH, Duration.ofHours(1));
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+
+            // A new thread does not inherit the scoped tenant of the test.
+            Thread thread = Thread.ofPlatform().start(() -> {
+                try {
+                    repository.save(session);
+                } catch (Throwable t) {
+                    failure.set(t);
+                }
+            });
+            thread.join();
+
+            assertThat(failure.get())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("No tenant bound");
+            verify(dataSource, never()).getConnection();
         }
     }
 }

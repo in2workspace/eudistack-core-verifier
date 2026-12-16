@@ -7,6 +7,7 @@ import es.in2.vcverifier.oauth2.application.workflow.TokenGenerationWorkflow;
 import es.in2.vcverifier.oauth2.domain.exception.InvalidProofOfPossessionException;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.infrastructure.audit.RejectionThrottle;
+import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.verifier.domain.service.ClientRegistryProvider;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
@@ -28,17 +29,12 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.List;
@@ -80,7 +76,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * layer above it.
  */
 @SpringBootTest
-@Testcontainers
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {"auditoria.publisher.enabled=true", "auditoria.dispatcher.enabled=false",
@@ -92,23 +87,7 @@ class AuditOutboxFlowIT {
     private static final String ASSERTION = "header.payload.signature";
     private static final String SYSTEM_AUTHENTICATED = "SystemAuthenticated";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     /** Records the {@code audit.event_type} of every stage span that finished. */
     static final class StageSpans implements ObservationHandler<Observation.Context> {
@@ -340,13 +319,17 @@ class AuditOutboxFlowIT {
         void run() throws Exception;
     }
 
-    /** The outbox refuses every row while the request runs. */
-    private void withTheOutboxDown(Request request) throws Exception {
-        jdbc.execute("ALTER TABLE public.audit_outbox RENAME TO audit_outbox_down");
+    /**
+     * The outbox refuses every row while the request runs. Renamed as superuser: the pool user of the application
+     * (eudistack_app_user, EUD-386) does not own the table.
+     */
+    private static void withTheOutboxDown(Request request) throws Exception {
+        JdbcTemplate superuser = TenancyTestDatabase.admin(TENANT);
+        superuser.execute("ALTER TABLE public.audit_outbox RENAME TO audit_outbox_down");
         try {
             request.run();
         } finally {
-            jdbc.execute("ALTER TABLE public.audit_outbox_down RENAME TO audit_outbox");
+            superuser.execute("ALTER TABLE public.audit_outbox_down RENAME TO audit_outbox");
         }
     }
 

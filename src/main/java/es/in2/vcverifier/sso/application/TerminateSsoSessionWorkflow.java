@@ -1,5 +1,6 @@
 package es.in2.vcverifier.sso.application;
 
+import com.eudistack.tenancy.web.TenantContext;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.sso.application.command.TerminateSsoSessionCommand;
 import es.in2.vcverifier.sso.domain.model.DeliveryOutcome;
@@ -161,7 +162,11 @@ public class TerminateSsoSessionWorkflow {
             );
 
             // AD-2/AC-03: dispatch asíncrono — no bloquea el hilo de la request del iniciador.
-            executor.execute(() -> dispatchToCallee(command, target, token));
+            // EUD-386: the SDK wraps this Executor bean and already carries the trace, the MDC and the
+            // tenant of this thread; the task binds the tenant of the command explicitly as well, so its
+            // log lines and the audit staging stay in this tenant whatever executor runs it.
+            executor.execute(() -> TenantContext.runWithTenant(command.tenant(),
+                    () -> dispatchToCallee(command, target, token)));
         }
     }
 

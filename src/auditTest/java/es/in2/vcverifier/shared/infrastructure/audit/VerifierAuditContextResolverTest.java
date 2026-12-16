@@ -2,7 +2,7 @@ package es.in2.vcverifier.shared.infrastructure.audit;
 
 import com.eudistack.auditoria.domain.ActorKind;
 import com.eudistack.auditoria.domain.AuditContext;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -26,7 +26,7 @@ class VerifierAuditContextResolverTest {
     private static MockHttpServletRequest requestOf(String tenant) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         if (tenant != null) {
-            request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, tenant);
+            request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, tenant);
         }
         return request;
     }

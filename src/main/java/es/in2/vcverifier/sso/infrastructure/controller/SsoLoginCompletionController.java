@@ -1,6 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.controller;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.model.PendingSsoLogin;
 import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
@@ -59,7 +59,7 @@ public class SsoLoginCompletionController {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
 
         String browserBindingValue = ssoBrowserBindingCookie.readValue(request).orElse(null);
-        String tenant = TenantDomainFilter.getCurrentTenant(request);
+        String tenant = VerifierTenantDomainFilter.getCurrentTenant(request);
 
         switch (ssoLoginCompletionWorkflow.complete(handle, browserBindingValue, tenant)) {
             case SsoLoginCompletionWorkflow.Outcome.Completed(PendingSsoLogin login) -> {

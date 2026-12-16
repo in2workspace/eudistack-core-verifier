@@ -1,6 +1,6 @@
 package es.in2.vcverifier.sso.infrastructure.web;
 
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
 import es.in2.vcverifier.sso.application.TerminateSsoSessionWorkflow;
 import es.in2.vcverifier.sso.application.command.TerminateSsoSessionCommand;
@@ -84,7 +84,7 @@ public class SsoSessionLogoutHandler implements AuthenticationSuccessHandler {
             return;
         }
 
-        String tenant = TenantDomainFilter.getCurrentTenant(request);
+        String tenant = VerifierTenantDomainFilter.getCurrentTenant(request);
         if (tenant == null || tenant.isBlank()) {
             return;
         }

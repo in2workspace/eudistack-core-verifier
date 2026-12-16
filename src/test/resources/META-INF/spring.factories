@@ -1,0 +1,2 @@
+org.springframework.test.context.ContextCustomizerFactory=\
+es.in2.vcverifier.support.TenancyTestDatabaseContextCustomizerFactory

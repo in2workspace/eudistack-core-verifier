@@ -13,13 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.InputStream;
 
@@ -29,7 +24,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 
-@Testcontainers
 @SpringBootTest
 @AutoConfigureMockMvc
 class OidcMetadataPerTenantHostIT {
@@ -55,23 +49,7 @@ class OidcMetadataPerTenantHostIT {
                 .thenReturn(loadYaml());
     }
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("vcverifier")
-                    .withUsername("test")
-                    .withPassword("test");
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-
-        registry.add("spring.flyway.url", postgres::getJdbcUrl);
-        registry.add("spring.flyway.user", postgres::getUsername);
-        registry.add("spring.flyway.password", postgres::getPassword);
-    }
 
     private TenantSsoConfigYamlData loadYaml() {
         try {
@@ -132,6 +110,17 @@ class OidcMetadataPerTenantHostIT {
                 .andExpect(jsonPath("$.acr_values_supported").value(org.hamcrest.Matchers.contains(
                         "http://eidas.europa.eu/LoA/substantial", "http://eidas.europa.eu/LoA/high")))
                 .andExpect(jsonPath("$.claims_parameter_supported").value(true));
+    }
+
+    @Test
+    @DisplayName("EUD-386 EC-03: the JWKS is served without tenant (internal callers); any other route answers 400.")
+    void jwksWithoutTenant_isServed_otherRoutesWithoutTenant_areRejected() throws Exception {
+        mockMvc.perform(get("/oidc/jwks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.keys[0].kty").value("EC"));
+
+        mockMvc.perform(get("/oidc/userinfo"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

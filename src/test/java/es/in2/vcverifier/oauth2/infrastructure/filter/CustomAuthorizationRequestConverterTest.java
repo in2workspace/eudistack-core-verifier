@@ -841,7 +841,7 @@ class CustomAuthorizationRequestConverterTest {
         when(request.getParameter(OAuth2ParameterNames.REDIRECT_URI)).thenReturn(DUP_REDIRECT_URI);
         when(request.getHeader("X-Forwarded-Host")).thenReturn("verifier.example.com");
         when(request.getHeader("X-Forwarded-Proto")).thenReturn("https");
-        when(request.getAttribute(es.in2.vcverifier.shared.config.TenantDomainFilter.TENANT_ATTRIBUTE))
+        when(request.getAttribute(es.in2.vcverifier.shared.config.VerifierTenantDomainFilter.TENANT_ATTRIBUTE))
                 .thenReturn("tenant-a");
         RegisteredClient registeredClient = RegisteredClient.withId("1234")
                 .clientId(clientId)
@@ -981,7 +981,7 @@ class CustomAuthorizationRequestConverterTest {
         when(request.getParameter(REQUEST_URI)).thenReturn(null);
         when(request.getParameter("request")).thenReturn(null);
         when(request.getParameter("prompt")).thenReturn("none");
-        when(request.getAttribute(es.in2.vcverifier.shared.config.TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
+        when(request.getAttribute(es.in2.vcverifier.shared.config.VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
         stubPkceParamsNull(request);
         when(registeredClientRepository.findByClientId(clientId)).thenReturn(RegisteredClient.withId("1")
                 .clientId(clientId)
