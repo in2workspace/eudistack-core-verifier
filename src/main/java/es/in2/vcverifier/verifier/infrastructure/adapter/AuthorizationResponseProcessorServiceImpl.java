@@ -639,7 +639,9 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
         }
 
         // SEC-S2: Fail-closed — if revocation status cannot be determined, reject the credential.
-        boolean revoked = verifier.isRevoked(uri, idx, "revocation");
+        // EUD-401: the list must be signed by the issuer of the attestation (its iss).
+        String attestationIssuer = resolvedClaims.get("iss") instanceof String iss ? iss : null;
+        boolean revoked = verifier.isRevoked(uri, idx, "revocation", attestationIssuer);
         if (revoked) {
             throw new CredentialRevokedException("SD-JWT credential is revoked (Token Status List uri=" + uri + ", idx=" + idx + ")");
         }

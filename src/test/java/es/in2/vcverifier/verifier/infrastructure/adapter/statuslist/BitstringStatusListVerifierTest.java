@@ -8,8 +8,11 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import es.in2.vcverifier.shared.crypto.CertificateValidationService;
 import es.in2.vcverifier.shared.domain.exception.FailedCommunicationException;
+import es.in2.vcverifier.shared.domain.exception.JWTVerificationException;
+import es.in2.vcverifier.shared.domain.exception.MismatchOrganizationIdentifierException;
 import es.in2.vcverifier.shared.domain.util.SafeUrlValidator;
 import es.in2.vcverifier.verifier.domain.exception.CredentialException;
+import es.in2.vcverifier.verifier.domain.exception.StatusListCredentialException;
 import es.in2.vcverifier.verifier.domain.model.StatusListCredentialData;
 import es.in2.vcverifier.verifier.domain.service.StatusListCredentialService;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,8 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class BitstringStatusListVerifierTest {
+
+    private static final String ATTESTATION_ISSUER = "did:elsi:VATES-12345";
 
     @InjectMocks
     private BitstringStatusListVerifier verifier;
@@ -62,13 +67,13 @@ class BitstringStatusListVerifierTest {
     @Test
     void isRevoked_invalidIndex_throwsCredentialException() {
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "not-a-number", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "not-a-number", "revocation", ATTESTATION_ISSUER));
     }
 
     @Test
     void isRevoked_negativeIndex_throwsCredentialException() {
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "-1", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "-1", "revocation", ATTESTATION_ISSUER));
     }
 
     // --- HTTP failures ---
@@ -82,7 +87,7 @@ class BitstringStatusListVerifierTest {
                 .thenReturn(mockResponse);
 
         assertThrows(FailedCommunicationException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
     }
 
     @Test
@@ -94,7 +99,7 @@ class BitstringStatusListVerifierTest {
                 .thenReturn(mockResponse);
 
         assertThrows(FailedCommunicationException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
     }
 
     @Test
@@ -104,7 +109,7 @@ class BitstringStatusListVerifierTest {
                 .thenThrow(new IOException("connection refused"));
 
         assertThrows(FailedCommunicationException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
     }
 
     @Test
@@ -114,7 +119,7 @@ class BitstringStatusListVerifierTest {
                 .thenThrow(new InterruptedException("interrupted"));
 
         assertThrows(FailedCommunicationException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
     }
 
     // --- JWT parse failure ---
@@ -129,7 +134,7 @@ class BitstringStatusListVerifierTest {
                 .thenReturn(mockResponse);
 
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
     }
 
     // --- Index out of range ---
@@ -157,7 +162,7 @@ class BitstringStatusListVerifierTest {
         when(statusListCredentialService.maxBits(any())).thenReturn(8);
 
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "100", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "100", "revocation", ATTESTATION_ISSUER));
     }
 
     // --- Happy path: revoked ---
@@ -185,7 +190,7 @@ class BitstringStatusListVerifierTest {
         when(statusListCredentialService.maxBits(any())).thenReturn(8);
         when(statusListCredentialService.isBitSet(any(), eq(3))).thenReturn(true);
 
-        boolean result = verifier.isRevoked("https://example.com/status", "3", "revocation");
+        boolean result = verifier.isRevoked("https://example.com/status", "3", "revocation", ATTESTATION_ISSUER);
 
         assertTrue(result);
     }
@@ -215,7 +220,7 @@ class BitstringStatusListVerifierTest {
         when(statusListCredentialService.maxBits(any())).thenReturn(8);
         when(statusListCredentialService.isBitSet(any(), eq(3))).thenReturn(false);
 
-        boolean result = verifier.isRevoked("https://example.com/status", "3", "revocation");
+        boolean result = verifier.isRevoked("https://example.com/status", "3", "revocation", ATTESTATION_ISSUER);
 
         assertFalse(result);
     }
@@ -234,7 +239,7 @@ class BitstringStatusListVerifierTest {
                 .thenReturn(mockResponse);
 
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
     }
 
     // --- Unsupported issuer DID ---
@@ -251,10 +256,69 @@ class BitstringStatusListVerifierTest {
                 .thenReturn(mockResponse);
 
         assertThrows(CredentialException.class,
-                () -> verifier.isRevoked("https://example.com/status", "0", "revocation"));
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
+    }
+
+    // --- EUD-401: the list must be signed by the issuer of the attestation ---
+
+    @Test
+    void isRevoked_checksTheListCertificateAgainstTheAttestationIssuerNotTheListIssuer() throws Exception {
+        String jwtString = buildMinimalJwtString("did:elsi:VATES-OTHER");
+        stubHttpOk(jwtString);
+        when(statusListCredentialService.parse(any(SignedJWT.class))).thenReturn(
+                new StatusListCredentialData("did:elsi:VATES-OTHER", "revocation", new byte[]{0x00}));
+        when(statusListCredentialService.maxBits(any())).thenReturn(8);
+
+        assertFalse(verifier.isRevoked("https://example.com/status", "3", "revocation", ATTESTATION_ISSUER));
+
+        verify(certificateValidationService).extractAndVerifyCertificate(eq(jwtString), any(), eq(ATTESTATION_ISSUER));
+    }
+
+    @Test
+    void isRevoked_listCertificateOfAnotherHolder_throwsStatusListCredentialException() throws Exception {
+        stubHttpOk(buildMinimalJwtString("did:elsi:VATES-OTHER"));
+        doThrow(new MismatchOrganizationIdentifierException("Organization Identifier not found in certificates."))
+                .when(certificateValidationService).extractAndVerifyCertificate(any(), any(), eq(ATTESTATION_ISSUER));
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
+
+        assertTrue(ex.getMessage().contains("not signed by the issuer of the attestation"));
+        verifyNoInteractions(statusListCredentialService);
+    }
+
+    @Test
+    void isRevoked_listSignatureInvalid_throwsStatusListCredentialException() throws Exception {
+        stubHttpOk(buildMinimalJwtString(ATTESTATION_ISSUER));
+        doThrow(new JWTVerificationException("Invalid JWT signature"))
+                .when(certificateValidationService).extractAndVerifyCertificate(any(), any(), any());
+
+        assertThrows(StatusListCredentialException.class,
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", ATTESTATION_ISSUER));
+
+        verifyNoInteractions(statusListCredentialService);
+    }
+
+    @Test
+    void isRevoked_attestationWithoutIssuer_throwsStatusListCredentialException() throws Exception {
+        stubHttpOk(buildMinimalJwtString(ATTESTATION_ISSUER));
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.isRevoked("https://example.com/status", "0", "revocation", null));
+
+        assertTrue(ex.getMessage().contains("the attestation has no issuer"));
+        verifyNoInteractions(certificateValidationService, statusListCredentialService);
     }
 
     // --- Helper ---
+
+    @SuppressWarnings("unchecked")
+    private void stubHttpOk(String body) throws Exception {
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(body);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+    }
 
     private String buildMinimalJwtString(String issuerDid) {
         try {
