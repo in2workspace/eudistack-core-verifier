@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-404)
+
+- **A person login no longer accepts machine attestations**: a wallet login is only completed with an attestation whose schema profile has `authorization_code` in `grant_eligibility`, whatever the DCQL profile asks for. A LEARCredentialMachine, an attestation without a schema profile or a profile without `grant_eligibility` is rejected: no authorization code and no SSO session, `403 credential_not_eligible` to the wallet, `validation_failed` with `CREDENTIAL_NOT_ELIGIBLE` over SSE, and `reason=CREDENTIAL_NOT_ELIGIBLE` in the `business.credential.verified` log line. `client_credentials` does not change.
+- **Before deploying**: the schema profiles of `eudistack-platform-dev` with the machine types limited to `client_credentials`, and the DCQL profile of `eudistack-platform-iac` without machine attestations, must be in the EFS of the environment (`efs-files-sync` of `verifier-core`, with restart). With the old profiles the Verifier still accepts machine attestations.
+
 ### Fixed (EUD-399)
 
 - **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.
