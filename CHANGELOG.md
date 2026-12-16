@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-402)
+
+- **Corporate, professional body and public employee certificates can log in; representative certificates cannot**: a certificate with `organizationIdentifier` is no longer refused as `certificate_not_natural_person`. Seals are still told apart by the DSS qualification. A `QC for eSig` certificate is rejected as `certificate_representative` (403) when one of its `certificatePolicies` is a representative policy, or when it carries `organizationIdentifier` without an accepted entity-linked policy. Level, identity and tokens do not change.
+- **New setting `verifier.certificate-login.certificate-policies`**: the `representative` and `entity-linked-accepted` OID lists, with defaults in `application.yaml`. An OID also matches its sub-branches. The startup stops on a malformed OID, an empty `representative` list or an accepted branch that covers a representative policy. An unreadable `certificatePolicies` extension is rejected as `certificate_representative`.
+- **New reason `CertificateRepresentative`**: API code `certificate_representative` and `CertificateAuthentication` `Denied` audit event.
+- **Audit catalogue 2.6.0**. **Before deploying**: the Audit API must already run it; otherwise it rejects every event of the Verifier as `unknown_event_type`.
+
 ### Fixed (EUD-399)
 
 - **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.
