@@ -30,18 +30,12 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 
 import javax.sql.DataSource;
-import java.io.PrintWriter;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.logging.Logger;
 
 import static es.in2.vcverifier.sso.SsoTestAuthentications.credential;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,13 +64,13 @@ class SsoSessionClientTrackingIT {
     private static DataSource dataSource;
 
     @BeforeAll
-    static void startContainerAndCreateSchema() throws SQLException {
+    static void startContainerAndCreateSchema() {
         dataSource = TenancyTestDatabase.dataSource();
     }
 
 
     @BeforeEach
-    void cleanTables() throws SQLException {
+    void cleanTables() {
         TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session_client");
         TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session CASCADE");
     }
@@ -121,7 +115,7 @@ class SsoSessionClientTrackingIT {
     }
 
     @Test
-    void recordClientActivity_isIdempotentUpsert_noDuplicateRow() throws SQLException {
+    void recordClientActivity_isIdempotentUpsert_noDuplicateRow() {
         SsoSessionJdbcRepository repository = newRepository();
         String tenant = "tenant-a";
 
@@ -151,7 +145,8 @@ class SsoSessionClientTrackingIT {
 
         assertThat(clientsForWrongTenant).isEmpty();
         // Y pedir otro tenant que el de la transacción falla en vez de leer el esquema equivocado.
-        assertThatThrownBy(() -> repository.findClientsBySession(sessionTenantA.getId(), "tenant-b"))
+        SsoSessionId sessionIdTenantA = sessionTenantA.getId();
+        assertThatThrownBy(() -> repository.findClientsBySession(sessionIdTenantA, "tenant-b"))
                 .isInstanceOf(IllegalStateException.class);
     }
 

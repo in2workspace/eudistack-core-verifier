@@ -22,7 +22,7 @@ class TenantDomainFilterTest {
     private static final String SECURE_HOST = "secure.127.0.0.1.nip.io";
 
     private final ActiveTenantRegistry registry = slug -> Set.of("sandbox", "cgcom").contains(slug);
-    private final TenantDomainFilter filter = new TenantDomainFilter(
+    private final VerifierTenantDomainFilter filter = new VerifierTenantDomainFilter(
             new EudistackTenancyProperties("_verifier", null, null, true, null), registry);
 
     @Test
@@ -37,7 +37,7 @@ class TenantDomainFilterTest {
 
         assertThat(reached.get()).isTrue();
         assertThat(response.getStatus()).isEqualTo(200);
-        assertThat(TenantDomainFilter.getCurrentTenant(request)).isNull();
+        assertThat(VerifierTenantDomainFilter.getCurrentTenant(request)).isNull();
     }
 
     @Test
@@ -50,7 +50,7 @@ class TenantDomainFilterTest {
                 (req, res) -> bound.set(TenantContext.current().orElse(null)));
 
         assertThat(bound.get()).isEqualTo("cgcom");
-        assertThat(TenantDomainFilter.getCurrentTenant(request)).isEqualTo("cgcom");
+        assertThat(VerifierTenantDomainFilter.getCurrentTenant(request)).isEqualTo("cgcom");
     }
 
     @Test
@@ -67,7 +67,7 @@ class TenantDomainFilterTest {
 
     @Test
     void getCurrentTenant_NoAttribute_ReturnsNull() {
-        assertThat(TenantDomainFilter.getCurrentTenant(new MockHttpServletRequest())).isNull();
+        assertThat(VerifierTenantDomainFilter.getCurrentTenant(new MockHttpServletRequest())).isNull();
     }
 
     private static MockHttpServletRequest request(String host, String method) {

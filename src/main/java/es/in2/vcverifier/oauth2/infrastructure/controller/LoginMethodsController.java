@@ -6,7 +6,7 @@ import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.WalletRequestResult;
 import es.in2.vcverifier.shared.config.LoginApi;
 import es.in2.vcverifier.shared.config.LoginApiProblems;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -52,7 +52,7 @@ public class LoginMethodsController {
     public ResponseEntity<Object> methods(
             @Parameter(description = "The state of the open login", required = true) @RequestParam String state,
             HttpServletRequest request) {
-        return loginMethodsWorkflow.loginMethods(state, TenantDomainFilter.getCurrentTenant(request))
+        return loginMethodsWorkflow.loginMethods(state, VerifierTenantDomainFilter.getCurrentTenant(request))
                 .<ResponseEntity<Object>>map(login ->
                         ResponseEntity.ok(new LoginMethodsResponse(login.methods(), login.essentialLevel())))
                 .orElseGet(() -> loginNotFound(request));
@@ -69,7 +69,7 @@ public class LoginMethodsController {
     public ResponseEntity<Object> wallet(
             @Parameter(description = "The state of the open login", required = true) @RequestParam String state,
             HttpServletRequest request) {
-        WalletRequestResult result = loginMethodsWorkflow.startWallet(state, TenantDomainFilter.getCurrentTenant(request));
+        WalletRequestResult result = loginMethodsWorkflow.startWallet(state, VerifierTenantDomainFilter.getCurrentTenant(request));
         return switch (result) {
             case WalletRequestResult.Created(String authRequest, long expiresIn) ->
                     ResponseEntity.ok(new WalletRequestResponse(authRequest, expiresIn));

@@ -1,7 +1,7 @@
 package es.in2.vcverifier.sso.infrastructure.controller;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.model.EligibleClientConfig;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
 import es.in2.vcverifier.sso.application.catalog.AddEligibleClientCommand;
@@ -105,7 +105,7 @@ public class TenantSsoCatalogAdminController {
                     "Tenant context not available in authentication");
         }
 
-        String requestTenant = TenantDomainFilter.getCurrentTenant(request);
+        String requestTenant = VerifierTenantDomainFilter.getCurrentTenant(request);
         if (requestTenant != null && !authTenant.equalsIgnoreCase(requestTenant)) {
             log.warn("event=sso_catalog_cross_tenant_blocked authTenant={} requestTenant={}",
                     authTenant, requestTenant);

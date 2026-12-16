@@ -1,7 +1,7 @@
 package es.in2.vcverifier.sso.infrastructure.controller;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.sso.application.command.RevokeTenantSessionsCommand;
 import es.in2.vcverifier.sso.application.workflow.RevokeTenantSessionsWorkflow;
 import es.in2.vcverifier.sso.domain.exception.TenantRevocationException;
@@ -83,7 +83,7 @@ public class TenantSsoRevocationController {
                     "Tenant context not available in authentication");
         }
 
-        String requestTenant = TenantDomainFilter.getCurrentTenant(request);
+        String requestTenant = VerifierTenantDomainFilter.getCurrentTenant(request);
         if (requestTenant != null && !authTenant.equalsIgnoreCase(requestTenant)) {
             log.warn("event=sso_revoke_cross_tenant_blocked authTenant={} requestTenant={}",
                     authTenant, requestTenant);

@@ -308,7 +308,7 @@ class TenantSsoCatalogReuseIT {
     @Test
     void should_returnLoginRequired_notInteractionRequired_whenSessionExpiredInPolicy() throws Exception {
         // Sesión con expires_at futuro (SQL pasa) pero TTL policy vencida (established hace 2h)
-        String sessionId = insertSessionExpiredInPolicy(TENANT, "holder-ec01");
+        String sessionId = insertSessionExpiredInPolicy("holder-ec01");
 
         mockMvc.perform(baseRequest()
                         .cookie(new Cookie(COOKIE_NAME, sessionId))
@@ -404,7 +404,7 @@ class TenantSsoCatalogReuseIT {
      * Con abs TTL = 1h, la policy detecta: now > established_at + 1h → REJECT_SESSION.
      * last_used_at reciente para que el idle check pase.
      */
-    private String insertSessionExpiredInPolicy(String tenant, String holderHash) {
+    private String insertSessionExpiredInPolicy(String holderHash) {
         String id = SsoSessionId.generate().getValue();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         OffsetDateTime established = now.minusHours(2);

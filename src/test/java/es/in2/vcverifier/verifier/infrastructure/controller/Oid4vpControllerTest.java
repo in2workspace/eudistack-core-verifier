@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.exception.ResourceNotFoundException;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableException;
@@ -114,7 +114,7 @@ class Oid4vpControllerTest {
     @Test
     void handleAuthResponse_sendsWorkflowRedirectOverSse() {
         // Given: the workflow decides where the browser goes (RP URL or close URL)
-        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
+        when(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
         AuthResponseResult result = result("bind-hash");
         when(authorizationResponseProcessorService.handleAuthResponse(STATE, VP_TOKEN, "tenant-a")).thenReturn(result);
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq("tenant-a"), eq(result), any(), anyString()))
@@ -131,7 +131,7 @@ class Oid4vpControllerTest {
     @Test
     void handleAuthResponse_subjectSupplier_extractsRawSubFromVpToken() {
         // Given
-        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
+        when(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
         when(authorizationResponseProcessorService.handleAuthResponse(STATE, VP_TOKEN, "tenant-a")).thenReturn(result("h"));
         ArgumentCaptor<Supplier<String>> subject = ArgumentCaptor.captor();
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq("tenant-a"), any(), subject.capture(), anyString()))

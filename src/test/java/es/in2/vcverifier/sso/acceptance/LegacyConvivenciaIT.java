@@ -4,7 +4,7 @@ import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.config.TimeConfig;
 import es.in2.vcverifier.shared.domain.model.TenantSsoConfig;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
@@ -24,7 +24,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
@@ -124,7 +123,7 @@ class LegacyConvivenciaIT {
     private void authResponse(String tenant, boolean expectCookie) throws Exception {
         String state = "state-" + tenant + "-" + System.nanoTime();
         mockMvc.perform(post("/oid4vp/auth-response")
-                        .requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, tenant)
+                        .requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, tenant)
                         .param("state", state)
                         .param("vp_token", VP_TOKEN_B64))
                 // EUDISTACK-547: POST /oid4vp/auth-response = ACK 200 (redirect vía SSE), no 302.
@@ -134,7 +133,7 @@ class LegacyConvivenciaIT {
         if (expectCookie) {
             // SSO tenant: the browser that started the login closes it and gets the cookie.
             CrossDeviceLoginTestSupport.closeInBrowser(mockMvc, sseEmitterStore, state,
-                            r -> r.requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, tenant))
+                            r -> r.requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, tenant))
                     .andExpect(status().is3xxRedirection())
                     .andExpect(header().exists("Set-Cookie"));
         } else {

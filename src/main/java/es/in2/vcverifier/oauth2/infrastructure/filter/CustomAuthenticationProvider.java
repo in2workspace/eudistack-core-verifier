@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.model.AuthenticationResult;
 import es.in2.vcverifier.shared.domain.model.CertificateAuthentication;
 import es.in2.vcverifier.shared.domain.model.CredentialAuthentication;
@@ -395,7 +395,7 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
                     "Credential power domains " + powerDomains + " do not authorize request tenant '" + requestTenant + "' (power domain '" + powerDomain + "')");
 
         }
-        // Use the request-resolved tenant (already normalized to lowercase by TenantDomainFilter)
+        // Use the request-resolved tenant (already normalized to lowercase by VerifierTenantDomainFilter)
         // so client settings, token claims, and audit logs stay consistent regardless of how the
         // credential itself capitalized the power domain.
         String tenant = requestTenant;
@@ -417,13 +417,13 @@ public class CustomAuthenticationProvider implements AuthenticationProvider {
     }
 
     /**
-     * Reads the tenant resolved by TenantDomainFilter for the current request.
+     * Reads the tenant resolved by VerifierTenantDomainFilter for the current request.
      * Returns null when no request context is available (e.g. in tests without a servlet request).
      */
     private String resolveCurrentTenant() {
         try {
             ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-            return attributes != null ? TenantDomainFilter.getCurrentTenant(attributes.getRequest()) : null;
+            return attributes != null ? VerifierTenantDomainFilter.getCurrentTenant(attributes.getRequest()) : null;
         } catch (Exception e) {
             log.debug("Unable to resolve current tenant from request context", e);
             return null;

@@ -1,7 +1,7 @@
 package es.in2.vcverifier.oauth2.infrastructure.config;
 
 import es.in2.vcverifier.shared.config.CertificateLoginFilter;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.config.properties.CertificateLoginProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -76,7 +76,7 @@ public class PublicCorsConfig {
         CorsConfiguration certificateConfig = new CorsConfiguration();
         certificateConfig.setAllowedOrigins(CorsUtils.isPreFlightRequest(request)
                 ? allLoginOrigins()
-                : loginOriginOfTenant(TenantDomainFilter.getCurrentTenant(request)));
+                : loginOriginOfTenant(VerifierTenantDomainFilter.getCurrentTenant(request)));
         certificateConfig.setAllowedMethods(List.of(HttpMethod.POST.name()));
         certificateConfig.setAllowedHeaders(List.of(HttpHeaders.CONTENT_TYPE, X_TENANT_HEADER));
         certificateConfig.setAllowCredentials(true);

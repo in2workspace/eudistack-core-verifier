@@ -4,7 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -106,7 +106,7 @@ class CredentialVerificationLoggerTest {
 
     private void bindRequestWithTenant(String tenant) {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, tenant);
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, tenant);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 }

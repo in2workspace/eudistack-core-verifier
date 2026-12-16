@@ -4,7 +4,7 @@ import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.config.TimeConfig;
 import es.in2.vcverifier.shared.domain.model.TenantSsoConfig;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
@@ -24,7 +24,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
@@ -175,9 +174,9 @@ class EstablishSsoSessionIT {
         // CALL
         // -------------------------
         mockMvc.perform(post("/oid4vp/auth-response")
-                        // TENANT_ATTRIBUTE necesario: buildSsoAuthentication() usa TenantDomainFilter.getCurrentTenant()
+                        // TENANT_ATTRIBUTE necesario: buildSsoAuthentication() usa VerifierTenantDomainFilter.getCurrentTenant()
                         // para construir el tenantSlug de la cookie. Sin él, la cookie queda como "__Secure-sso-".
-                        .requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a")
+                        .requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a")
                         .principal(auth)
                         .param("state", "test-state")
                         .param("vp_token", VP_TOKEN_B64)
@@ -196,7 +195,7 @@ class EstablishSsoSessionIT {
                 .andExpect(header().doesNotExist("Set-Cookie"));
 
         CrossDeviceLoginTestSupport.closeInBrowser(mockMvc, sseEmitterStore, "test-state",
-                        r -> r.requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a"))
+                        r -> r.requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(cookie().exists("__Secure-sso-tenant-a"));
 
@@ -218,7 +217,7 @@ class EstablishSsoSessionIT {
                 .thenReturn(CrossDeviceLoginTestSupport.boundResult(null, "test-state", null));
 
         mockMvc.perform(post("/oid4vp/auth-response")
-                        .requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "legacy-tenant")
+                        .requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "legacy-tenant")
                         .principal(() -> "legacy-tenant")
                         .param("state", "test-state")
                         .param("vp_token", VP_TOKEN_B64))

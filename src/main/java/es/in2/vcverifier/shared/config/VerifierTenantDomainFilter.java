@@ -19,9 +19,9 @@ import org.springframework.web.cors.CorsUtils;
  * {@code PublicCorsConfig} answers it for every login origin without a tenant. The SDK filter would answer it 404
  * before CORS runs. A preflight never reaches a controller nor the database: Spring's CORS filter answers it.
  */
-public class TenantDomainFilter extends com.eudistack.tenancy.web.TenantDomainFilter {
+public class VerifierTenantDomainFilter extends com.eudistack.tenancy.web.TenantDomainFilter {
 
-    public TenantDomainFilter(EudistackTenancyProperties tenancy, ActiveTenantRegistry registry) {
+    public VerifierTenantDomainFilter(EudistackTenancyProperties tenancy, ActiveTenantRegistry registry) {
         super(tenancy, registry);
     }
 

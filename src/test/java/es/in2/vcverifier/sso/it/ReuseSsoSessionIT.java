@@ -374,7 +374,7 @@ class ReuseSsoSessionIT {
     // =========================================================
     @Test
     void should_fall_back_when_session_expired_in_db() throws Exception {
-        String sessionId = insertExpiredSession(TENANT, "expired-holder-01");
+        String sessionId = insertExpiredSession("expired-holder-01");
 
         mockMvc.perform(baseRequest()
                         .cookie(new Cookie(COOKIE_NAME, sessionId))
@@ -394,7 +394,7 @@ class ReuseSsoSessionIT {
     // =========================================================
     @Test
     void should_fall_back_when_session_is_superseded_in_db() throws Exception {
-        String sessionId = insertSupersededSession(TENANT, "superseded-holder-01");
+        String sessionId = insertSupersededSession("superseded-holder-01");
 
         mockMvc.perform(baseRequest()
                         .cookie(new Cookie(COOKIE_NAME, sessionId))
@@ -666,7 +666,7 @@ class ReuseSsoSessionIT {
         return id;
     }
 
-    private String insertExpiredSession(String tenant, String holderHash) {
+    private String insertExpiredSession(String holderHash) {
         String id = SsoSessionId.generate().getValue();
         OffsetDateTime twoHoursAgo = OffsetDateTime.now(ZoneOffset.UTC).minusHours(2);
         jdbcTemplate.update("""
@@ -682,7 +682,7 @@ class ReuseSsoSessionIT {
         return id;
     }
 
-    private String insertSupersededSession(String tenant, String holderHash) {
+    private String insertSupersededSession(String holderHash) {
         String id = SsoSessionId.generate().getValue();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""

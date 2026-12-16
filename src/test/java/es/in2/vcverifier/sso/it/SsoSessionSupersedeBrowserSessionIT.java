@@ -13,7 +13,6 @@ import es.in2.vcverifier.verifier.domain.service.DcqlProfileResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -32,11 +31,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @WithTenant("tenant-a")
 class SsoSessionSupersedeBrowserSessionIT {
-
-
-
-    /** Superuser on tenant-a_verifier: the application pool only reaches it inside a tenant (EUD-386). */
-    private final JdbcTemplate jdbcTemplate = TenancyTestDatabase.admin("tenant-a");
 
     @Autowired
     private SsoSessionJdbcRepository sessionRepository;

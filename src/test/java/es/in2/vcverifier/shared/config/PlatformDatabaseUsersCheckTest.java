@@ -9,14 +9,16 @@ class PlatformDatabaseUsersCheckTest {
 
     @Test
     void platformUsers_pass() {
-        assertThatCode(() -> new PlatformDatabaseUsersCheck("eudistack_app_user", "eudistack_flyway_user")
-                .afterPropertiesSet()).doesNotThrowAnyException();
+        PlatformDatabaseUsersCheck check = new PlatformDatabaseUsersCheck("eudistack_app_user", "eudistack_flyway_user");
+
+        assertThatCode(check::afterPropertiesSet).doesNotThrowAnyException();
     }
 
     @Test
     void masterUserInThePool_stopsTheStartWithoutNamingIt() {
-        assertThatThrownBy(() -> new PlatformDatabaseUsersCheck("master_admin", "eudistack_flyway_user")
-                .afterPropertiesSet())
+        PlatformDatabaseUsersCheck check = new PlatformDatabaseUsersCheck("master_admin", "eudistack_flyway_user");
+
+        assertThatThrownBy(check::afterPropertiesSet)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("spring.datasource.username must be eudistack_app_user")
                 .hasMessageNotContaining("master_admin");
@@ -24,15 +26,18 @@ class PlatformDatabaseUsersCheckTest {
 
     @Test
     void masterUserInFlyway_stopsTheStart() {
-        assertThatThrownBy(() -> new PlatformDatabaseUsersCheck("eudistack_app_user", "master_admin")
-                .afterPropertiesSet())
+        PlatformDatabaseUsersCheck check = new PlatformDatabaseUsersCheck("eudistack_app_user", "master_admin");
+
+        assertThatThrownBy(check::afterPropertiesSet)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("spring.flyway.user must be eudistack_flyway_user");
     }
 
     @Test
     void missingUsers_stopTheStart() {
-        assertThatThrownBy(() -> new PlatformDatabaseUsersCheck("", "").afterPropertiesSet())
+        PlatformDatabaseUsersCheck check = new PlatformDatabaseUsersCheck("", "");
+
+        assertThatThrownBy(check::afterPropertiesSet)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("spring.datasource.username");
     }

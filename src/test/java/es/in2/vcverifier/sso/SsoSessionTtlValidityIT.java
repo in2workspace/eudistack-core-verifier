@@ -150,7 +150,7 @@ class SsoSessionTtlValidityIT {
     // =========================================================
     @Test
     void reuse_shouldReturnLoginRequired_whenAbsoluteTtlHasExpired() throws Exception {
-        String sessionId = insertExpiredSession(TENANT, "holder-ac04");
+        String sessionId = insertExpiredSession("holder-ac04");
 
         mockMvc.perform(baseRequest()
                         .cookie(new Cookie(COOKIE_NAME, sessionId))
@@ -175,7 +175,7 @@ class SsoSessionTtlValidityIT {
     // =========================================================
     @Test
     void reuse_shouldReturnLoginRequired_whenIdleTtlExceeded() throws Exception {
-        String sessionId = insertSessionWithIdleExceeded(TENANT, "holder-ac05");
+        String sessionId = insertSessionWithIdleExceeded("holder-ac05");
 
         mockMvc.perform(baseRequest()
                         .cookie(new Cookie(COOKIE_NAME, sessionId))
@@ -263,7 +263,7 @@ class SsoSessionTtlValidityIT {
     // =========================================================
 
     /** AC-04: sesión con expires_at en el pasado (absoluto vencido). */
-    private String insertExpiredSession(String tenant, String holderHash) {
+    private String insertExpiredSession(String holderHash) {
         String id = SsoSessionId.generate().getValue();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
@@ -280,7 +280,7 @@ class SsoSessionTtlValidityIT {
     }
 
     /** AC-05: sesión con expires_at futuro pero last_used_at 35 min atrás (> IDLE_TTL=30 min). */
-    private String insertSessionWithIdleExceeded(String tenant, String holderHash) {
+    private String insertSessionWithIdleExceeded(String holderHash) {
         String id = SsoSessionId.generate().getValue();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""

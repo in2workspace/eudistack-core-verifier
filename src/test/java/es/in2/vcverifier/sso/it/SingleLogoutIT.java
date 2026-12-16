@@ -149,9 +149,9 @@ class SingleLogoutIT {
     void singleLogout_terminatesSessionAndNotifiesCallee_onValidLogoutRequest() throws Exception {
         String initiatorClientId = "initiator-ac01";
         String calleeClientId = "callee-ac01";
-        String sessionId = insertActiveSession(TENANT);
-        insertSessionClient(sessionId, TENANT, initiatorClientId);
-        insertSessionClient(sessionId, TENANT, calleeClientId);
+        String sessionId = insertActiveSession();
+        insertSessionClient(sessionId, initiatorClientId);
+        insertSessionClient(sessionId, calleeClientId);
 
         RegisteredClient initiator = registerClient(initiatorClientId, POST_LOGOUT_REDIRECT_URI, null);
         registerClient(calleeClientId, null, calleeBackchannelUri);
@@ -186,9 +186,9 @@ class SingleLogoutIT {
     void singleLogout_isIdempotent_onDoubleLogoutRequest() throws Exception {
         String initiatorClientId = "initiator-ec01";
         String calleeClientId = "callee-ec01";
-        String sessionId = insertActiveSession(TENANT);
-        insertSessionClient(sessionId, TENANT, initiatorClientId);
-        insertSessionClient(sessionId, TENANT, calleeClientId);
+        String sessionId = insertActiveSession();
+        insertSessionClient(sessionId, initiatorClientId);
+        insertSessionClient(sessionId, calleeClientId);
 
         RegisteredClient initiator = registerClient(initiatorClientId, POST_LOGOUT_REDIRECT_URI, null);
         registerClient(calleeClientId, null, calleeBackchannelUri);
@@ -230,8 +230,8 @@ class SingleLogoutIT {
     @Test
     void singleLogout_withOnlyInitiatorAlive_doesNotDispatch() throws Exception {
         String initiatorClientId = "initiator-ec02";
-        String sessionId = insertActiveSession(TENANT);
-        insertSessionClient(sessionId, TENANT, initiatorClientId);
+        String sessionId = insertActiveSession();
+        insertSessionClient(sessionId, initiatorClientId);
 
         RegisteredClient initiator = registerClient(initiatorClientId, POST_LOGOUT_REDIRECT_URI, null);
         when(registeredClientRepository.findById(initiator.getId())).thenReturn(initiator);
@@ -307,7 +307,7 @@ class SingleLogoutIT {
         return tokenValue;
     }
 
-    private String insertActiveSession(String tenant) {
+    private String insertActiveSession() {
         String id = UUID.randomUUID().toString();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
@@ -320,7 +320,7 @@ class SingleLogoutIT {
         return id;
     }
 
-    private void insertSessionClient(String sessionId, String tenant, String clientId) {
+    private void insertSessionClient(String sessionId, String clientId) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         jdbcTemplate.update("""
                 INSERT INTO sso_session_client (session_id, client_id, first_seen_at, last_used_at)

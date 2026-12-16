@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.exception.ResourceNotFoundException;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
@@ -88,7 +88,7 @@ public class Oid4vpController {
         log.debug("Oid4vpController -- handleAuthResponse -- Request params: state = {}, vpToken=[{} chars]",
                 sanitize(state), vpToken.length());
 
-        String tenant = TenantDomainFilter.getCurrentTenant(request);
+        String tenant = VerifierTenantDomainFilter.getCurrentTenant(request);
         String correlationId = UUID.randomUUID().toString();
 
         AuthResponseResult result;

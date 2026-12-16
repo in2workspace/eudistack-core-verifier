@@ -3,7 +3,7 @@ package es.in2.vcverifier.verifier.infrastructure.audit;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.shared.domain.model.CertificateIdentity;
 import es.in2.vcverifier.shared.domain.model.ClientCertificate;
@@ -177,7 +177,7 @@ class AuthenticationAuditTrailAdapterTest {
 
     private static void onRequestOfTenant(String tenant) {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, tenant);
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, tenant);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 

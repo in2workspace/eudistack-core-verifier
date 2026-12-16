@@ -1,7 +1,7 @@
 package es.in2.vcverifier.verifier.infrastructure.controller;
 
 import es.in2.vcverifier.shared.config.CertificateLoginFilter;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
@@ -123,7 +123,7 @@ class CertificateLoginControllerTest {
     @Test
     void certificate_withoutChain_passesAnEmptyChain() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/verifier/api/login/certificate");
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_HEADER, HEADER);
         when(workflow.login("s-1", "cgcom", HEADER, List.of()))
                 .thenReturn(new Outcome.Rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
@@ -135,7 +135,7 @@ class CertificateLoginControllerTest {
 
     private static MockHttpServletRequest request() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/verifier/api/login/certificate");
-        request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
+        request.setAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_HEADER, HEADER);
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_CHAIN_HEADER, CHAIN.get(0));
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_CHAIN_HEADER, CHAIN.get(1));

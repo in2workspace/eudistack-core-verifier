@@ -10,7 +10,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.shared.domain.model.CertificateAuthentication;
 import es.in2.vcverifier.shared.domain.model.CertificateIdentity;
@@ -148,7 +148,7 @@ class CustomAuthenticationProviderTest {
 
     private void setCurrentRequestTenant(String tenant) {
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(tenant);
+        when(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(tenant);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 
@@ -746,7 +746,7 @@ class CustomAuthenticationProviderTest {
     @Test
     @DisplayName("authenticate_clientCredentialsGrantWithoutPreRegistration_tenantMatchesRequestCaseInsensitively_success")
     void authenticate_clientCredentialsGrantWithoutPreRegistration_tenantMatchesRequestCaseInsensitively_success() {
-        // TenantDomainFilter always normalizes the request tenant to lowercase, but the
+        // VerifierTenantDomainFilter always normalizes the request tenant to lowercase, but the
         // mandate.power[].domain value in the credential is not under our control and may carry any case.
         setCurrentRequestTenant("dome");
 
@@ -925,7 +925,7 @@ class CustomAuthenticationProviderTest {
     @Test
     @DisplayName("authenticate_clientCredentialsGrantWithoutPreRegistration_requestTenantUnresolvable_throwsInvalidClient")
     void authenticate_clientCredentialsGrantWithoutPreRegistration_requestTenantUnresolvable_throwsInvalidClient() {
-        // AD-2 fail-closed, symmetric case: when TenantDomainFilter cannot resolve a tenant for the
+        // AD-2 fail-closed, symmetric case: when VerifierTenantDomainFilter cannot resolve a tenant for the
         // request (e.g. no X-Tenant-Id header and a dotless hostname such as "localhost"),
         // resolveCurrentTenant() returns null. The credential-derived tenant must NOT be trusted
         // unconditionally in that case — it must be rejected, same as an undeterminable credential

@@ -27,15 +27,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 
 import javax.sql.DataSource;
-import java.io.PrintWriter;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Clock;
 import java.util.Base64;
 import java.util.Set;
-import java.util.logging.Logger;
 
 import static es.in2.vcverifier.sso.SsoTestAuthentications.credential;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -68,12 +62,12 @@ class SsoCredentialSnapshotMultiInstanceIT {
     private static DataSource dataSource;
 
     @BeforeAll
-    static void startContainerAndCreateSchema() throws SQLException {
+    static void startContainerAndCreateSchema() {
         dataSource = TenancyTestDatabase.dataSource();
     }
 
     @BeforeEach
-    void cleanTable() throws SQLException {
+    void cleanTable() {
         TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session CASCADE");
     }
 

@@ -9,7 +9,7 @@ import com.nimbusds.jwt.SignedJWT;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationContext;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.crypto.DIDService;
 import es.in2.vcverifier.shared.crypto.JWTService;
 import es.in2.vcverifier.shared.domain.util.SafeUrlValidator;
@@ -355,7 +355,7 @@ class CustomAuthorizationRequestConverterSsoReuseTest {
     void convert_promptNoneWithoutTenant_returnsLoginRequiredWithoutQr(Mode mode) {
         // Given
         HttpServletRequest request = request(mode, "none", null);
-        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(null);
+        when(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(null);
 
         // When
         OAuth2Error error = convertExpectingError(request);
@@ -1078,7 +1078,7 @@ class CustomAuthorizationRequestConverterSsoReuseTest {
         when(request.getParameter(OAuth2ParameterNames.SCOPE)).thenReturn(SCOPE);
         when(request.getParameter(OAuth2ParameterNames.REDIRECT_URI)).thenReturn(redirectUri);
         when(request.getParameter(REQUEST_URI)).thenReturn(null);
-        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(TENANT);
+        when(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn(TENANT);
         when(request.getCookies()).thenReturn(new Cookie[]{new Cookie("__Secure-sso-" + TENANT, SESSION_ID)});
 
         if (mode == Mode.PLAIN) {

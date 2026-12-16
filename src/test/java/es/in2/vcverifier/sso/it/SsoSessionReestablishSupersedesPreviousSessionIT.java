@@ -4,7 +4,7 @@ import es.in2.vcverifier.support.TenancyTestDatabase;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.oauth2.infrastructure.config.ClientLoaderConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
-import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.config.TimeConfig;
 import es.in2.vcverifier.shared.domain.port.TenantSsoConfigPort;
 import es.in2.vcverifier.sso.application.service.HashingService;
@@ -128,14 +128,14 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
         // 3. PRIMERA PETICIÓN
         // -----------------------------
         mockMvc.perform(post("/oid4vp/auth-response")
-                        .requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a")
+                        .requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a")
                         .param("state", "test-state")
                         .param("vp_token", VP_TOKEN_B64))
                 // EUDISTACK-547: POST /oid4vp/auth-response = ACK 200 (redirect vía SSE), no 302.
                 .andExpect(status().isOk());
         // EUD-252: the session is established when the browser closes the login.
         CrossDeviceLoginTestSupport.closeInBrowser(mockMvc, sseEmitterStore, "test-state",
-                        r -> r.requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a"))
+                        r -> r.requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a"))
                 .andExpect(status().is3xxRedirection());
 
         Integer firstCount = jdbcTemplate.queryForObject(
@@ -149,7 +149,7 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
         // 4. SEGUNDA PETICIÓN
         // -----------------------------
         mockMvc.perform(post("/oid4vp/auth-response")
-                        .requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a")
+                        .requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a")
                         .param("state", "test-state-2")
                         .param("vp_token", VP_TOKEN_B64))
                 // EUDISTACK-547: ACK 200 (redirect vía SSE), no 302 — EUD-252: sin cookie para el wallet.
@@ -157,7 +157,7 @@ class SsoSessionReestablishSupersedesPreviousSessionIT {
                 .andExpect(header().doesNotExist("Set-Cookie"));
         // EUD-252: the regenerated SSO cookie goes to the browser that closes the login.
         CrossDeviceLoginTestSupport.closeInBrowser(mockMvc, sseEmitterStore, "test-state-2",
-                        r -> r.requestAttr(TenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a"))
+                        r -> r.requestAttr(VerifierTenantDomainFilter.TENANT_ATTRIBUTE, "tenant-a"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().exists("Set-Cookie"));
 

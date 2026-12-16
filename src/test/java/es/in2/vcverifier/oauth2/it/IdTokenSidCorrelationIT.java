@@ -22,17 +22,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import javax.sql.DataSource;
-import java.io.PrintWriter;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.logging.Logger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -68,13 +62,13 @@ class IdTokenSidCorrelationIT {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeAll
-    static void startContainerAndCreateSchema() throws SQLException {
+    static void startContainerAndCreateSchema() {
         dataSource = TenancyTestDatabase.dataSource();
     }
 
 
     @BeforeEach
-    void cleanTable() throws SQLException {
+    void cleanTable() {
         TenancyTestDatabase.admin("tenant-a").execute("TRUNCATE TABLE sso_session CASCADE");
     }
 
