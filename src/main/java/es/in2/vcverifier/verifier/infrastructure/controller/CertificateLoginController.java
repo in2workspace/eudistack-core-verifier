@@ -94,7 +94,11 @@ public class CertificateLoginController {
             case LEVEL_NOT_MET -> new Problem(HttpStatus.FORBIDDEN, "level_not_met",
                     "Level not met", "The certificate does not meet the level the application requires.");
             case CERTIFICATE_NOT_NATURAL_PERSON -> new Problem(HttpStatus.FORBIDDEN, "certificate_not_natural_person",
-                    CERTIFICATE_NOT_ACCEPTED, "The certificate is not a certificate of a natural person.");
+                    CERTIFICATE_NOT_ACCEPTED,
+                    "The certificate is a seal or an entity certificate, not a certificate of a person.");
+            case CERTIFICATE_REPRESENTATIVE -> new Problem(HttpStatus.FORBIDDEN, "certificate_representative",
+                    CERTIFICATE_NOT_ACCEPTED,
+                    "The certificate is a representative certificate. The person acts on behalf of an entity.");
             case CERTIFICATE_NOT_QUALIFIED -> new Problem(HttpStatus.FORBIDDEN, "certificate_not_qualified",
                     CERTIFICATE_NOT_ACCEPTED, "The certificate is not a qualified certificate.");
             case CERTIFICATE_REVOKED -> new Problem(HttpStatus.FORBIDDEN, "certificate_revoked",

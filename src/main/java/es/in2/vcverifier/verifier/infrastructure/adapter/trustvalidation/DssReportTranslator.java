@@ -29,8 +29,7 @@ final class DssReportTranslator {
     private DssReportTranslator() {
     }
 
-    static CertificateTrust translate(JsonNode reports, boolean subjectHasOrganizationIdentifier,
-                                      Instant now, Duration maxListAge) {
+    static CertificateTrust translate(JsonNode reports, Instant now, Duration maxListAge) {
         JsonNode certificate = reports.path("simpleCertificateReport").path("Certificate");
         if (certificate.isMissingNode() || certificate.isNull()) {
             return rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
@@ -50,7 +49,7 @@ final class DssReportTranslator {
         }
         return switch (indication) {
             case PASSED -> trustedLists.isArray() && !trustedLists.isEmpty()
-                    ? fromQualification(text(certificate.path("qualificationAtValidation")), subjectHasOrganizationIdentifier)
+                    ? fromQualification(text(certificate.path("qualificationAtValidation")))
                     : rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
             case FAILED -> rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED);
             case INDETERMINATE -> rejected(NO_CERTIFICATE_CHAIN_FOUND.equals(subIndication)
@@ -60,15 +59,12 @@ final class DssReportTranslator {
         };
     }
 
-    private static CertificateTrust fromQualification(String qualification, boolean subjectHasOrganizationIdentifier) {
+    private static CertificateTrust fromQualification(String qualification) {
         if (qualification.startsWith(QUALIFIED_SEAL)) {
             return rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON);
         }
         if (!qualification.startsWith(QUALIFIED_SIGNATURE)) {
             return rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED);
-        }
-        if (subjectHasOrganizationIdentifier) {
-            return rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON);
         }
         return qualification.startsWith(QUALIFIED_SIGNATURE_WITH_QSCD)
                 ? new CertificateTrust.Trusted(AssuranceLevel.HIGH, HARDWARE_KEY)

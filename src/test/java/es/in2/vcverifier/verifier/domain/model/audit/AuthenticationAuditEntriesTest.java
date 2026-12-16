@@ -56,7 +56,8 @@ class AuthenticationAuditEntriesTest {
 
     @ParameterizedTest
     @EnumSource(value = CertificateLoginReason.class, names = {"CERTIFICATE_NOT_QUALIFIED",
-            "CERTIFICATE_NOT_NATURAL_PERSON", "CERTIFICATE_EXPIRED", "CERTIFICATE_REVOKED", "LEVEL_NOT_MET"})
+            "CERTIFICATE_NOT_NATURAL_PERSON", "CERTIFICATE_REPRESENTATIVE", "CERTIFICATE_EXPIRED",
+            "CERTIFICATE_REVOKED", "LEVEL_NOT_MET"})
     void certificateRejection_isDeniedWithTheCertificateButNoHolderOrLevel(CertificateLoginReason reason) {
         AuditEntry entry = AuthenticationAuditEntries.of(CertificateAuthenticationAudit.rejected("cgcom", "corr-1",
                 "portal", reason, CERTIFICATE));
