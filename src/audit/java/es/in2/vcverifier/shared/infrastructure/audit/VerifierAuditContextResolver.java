@@ -3,8 +3,8 @@ package es.in2.vcverifier.shared.infrastructure.audit;
 import com.eudistack.auditoria.domain.AuditActor;
 import com.eudistack.auditoria.domain.AuditContext;
 import com.eudistack.auditoria.port.AuditContextResolver;
+import com.eudistack.tenancy.web.TenantDomainFilter;
 import es.in2.vcverifier.oauth2.infrastructure.filter.UnregisteredM2MClientAuthenticationConverter;
-import es.in2.vcverifier.shared.config.VerifierTenantDomainFilter;
 import es.in2.vcverifier.shared.domain.model.audit.AuditEventType;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -27,7 +27,7 @@ public class VerifierAuditContextResolver implements AuditContextResolver {
 
     @Override
     public Optional<AuditContext> resolve(HttpServletRequest request, @Nullable Authentication authentication) {
-        if (!(request.getAttribute(VerifierTenantDomainFilter.TENANT_ATTRIBUTE) instanceof String tenant)) {
+        if (!(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE) instanceof String tenant)) {
             return Optional.empty();
         }
         return Optional.of(new AuditContext(tenant, null, null, AuditActor.system(actorIdOf(authentication))));
