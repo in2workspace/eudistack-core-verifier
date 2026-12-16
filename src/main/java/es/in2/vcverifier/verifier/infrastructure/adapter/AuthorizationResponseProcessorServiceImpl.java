@@ -25,6 +25,7 @@ import es.in2.vcverifier.verifier.domain.exception.CredentialRevokedException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialSchemaValidationException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialExpiredException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialNotActiveException;
+import es.in2.vcverifier.verifier.domain.exception.CredentialNotEligibleException;
 import es.in2.vcverifier.verifier.domain.exception.IssuerNotAuthorizedException;
 import es.in2.vcverifier.verifier.domain.exception.LoginTenantMismatchException;
 import es.in2.vcverifier.verifier.domain.exception.LegacyFormatSunsetClosedException;
@@ -37,6 +38,7 @@ import es.in2.vcverifier.verifier.domain.service.CredentialSchemaDispatcher;
 import es.in2.vcverifier.verifier.domain.service.CredentialStatusVerifier;
 import es.in2.vcverifier.verifier.domain.service.CredentialValidator;
 import es.in2.vcverifier.verifier.domain.service.DcqlProfileResolver;
+import es.in2.vcverifier.verifier.domain.service.SchemaProfileRegistry;
 import es.in2.vcverifier.shared.crypto.SdJwtVerificationService;
 import es.in2.vcverifier.verifier.domain.service.VpService;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
@@ -95,6 +97,7 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
     private final CredentialVerificationLoggerPort credentialVerificationLogger;
     private final DcqlProfileResolver dcqlProfileResolver;
     private final CredentialValidator credentialValidator;
+    private final SchemaProfileRegistry schemaProfileRegistry;
 
     @Override
     public AuthResponseResult handleAuthResponse(String state, String vpToken, String tenant){
@@ -114,6 +117,7 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
 
             JsonNode credentialJson = verifyPresentation(state, vpToken, cachedVpNonce, oAuth2AuthorizationRequest.getScopes());
             configurationId = dispatchCredential(state, credentialJson);
+            requireLoginEligibility(state, configurationId);
 
             verificationLogged = true;
             credentialVerificationLogger.logVerifiedOk(configurationId);
@@ -149,7 +153,8 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
             sseEmitterStore.sendValidationFailed(state, "ISSUER_NOT_TRUSTED", "The credential issuer is not trusted");
             verificationFailure = e;
             throw e;
-        } catch (LoginTimeoutException | LevelNotMetException | CredentialRevokedException | JWTVerificationException | OAuth2AuthenticationException
+        } catch (LoginTimeoutException | LevelNotMetException | CredentialRevokedException | CredentialNotEligibleException
+                 | JWTVerificationException | OAuth2AuthenticationException
                  | LegacyFormatSunsetClosedException | BumpedFormatTemporarilyDisabledException | UnknownCredentialFormatException e) {
             // Already sent SSE event in the step that failed, just re-throw
             verificationFailure = e;
@@ -286,6 +291,21 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
                  | UnknownCredentialFormatException e) {
             sseEmitterStore.sendValidationFailed(state, "FORMAT_GATED", e.getMessage());
             throw e;
+        }
+    }
+
+    /**
+     * Only a credential whose schema profile allows {@code authorization_code} can complete a login, whatever the
+     * DCQL query asked for. Fails closed: no profile, or a profile without grants, is not eligible.
+     */
+    private void requireLoginEligibility(String state, String configurationId) {
+        boolean eligible = schemaProfileRegistry.findByConfigId(configurationId)
+                .map(profile -> profile.grantEligibility().contains(AuthorizationGrantType.AUTHORIZATION_CODE.getValue()))
+                .orElse(false);
+        if (!eligible) {
+            sseEmitterStore.sendValidationFailed(state, CredentialNotEligibleException.REASON,
+                    "The credential is not valid for logging in");
+            throw new CredentialNotEligibleException("The credential type is not eligible for authorization_code");
         }
     }
 

@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.verifier.domain.exception.CredentialNotEligibleException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,7 +69,23 @@ class CredentialVerificationLoggerTest {
                 .contains("tenant=kpmg")
                 .contains("configurationId=learcredential.employee.w3c.4")
                 .contains("outcome=error")
-                .contains("errorType=IllegalStateException");
+                .contains("errorType=IllegalStateException")
+                .doesNotContain("reason=");
+    }
+
+    @Test
+    void logVerifiedError_credentialNotEligible_addsTheReason() {
+        bindRequestWithTenant("kpmg");
+
+        credentialVerificationLogger.logVerifiedError("learcredential.machine.sd.1",
+                new CredentialNotEligibleException("not eligible"));
+
+        assertThat(appender.list).hasSize(1);
+        ILoggingEvent event = appender.list.getFirst();
+        assertThat(event.getLevel()).isEqualTo(Level.WARN);
+        assertThat(event.getFormattedMessage()).isEqualTo("event=business.credential.verified tenant=kpmg "
+                + "configurationId=learcredential.machine.sd.1 outcome=error "
+                + "errorType=CredentialNotEligibleException reason=CREDENTIAL_NOT_ELIGIBLE");
     }
 
     @Test

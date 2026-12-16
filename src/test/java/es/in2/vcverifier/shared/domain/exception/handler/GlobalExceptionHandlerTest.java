@@ -70,6 +70,19 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void testHandleCredentialNotEligibleException() {
+        when(mockRequest.getRequestURI()).thenReturn("/test");
+        CredentialNotEligibleException exception = new CredentialNotEligibleException("Not eligible");
+
+        GlobalErrorMessage response = globalExceptionHandler.handleCredentialNotEligibleException(exception, mockRequest);
+
+        assertThat(response.type()).isEqualTo("credential_not_eligible");
+        assertThat(response.title()).isEqualTo("Credential not eligible");
+        assertThat(response.status()).isEqualTo(403);
+        assertThat(response.detail()).isEqualTo("The credential is not valid for logging in");
+    }
+
+    @Test
     void testHandleMismatchOrganizationIdentifierException() {
         when(mockRequest.getRequestURI()).thenReturn("/test");
         MismatchOrganizationIdentifierException exception = new MismatchOrganizationIdentifierException("Mismatch org identifier");

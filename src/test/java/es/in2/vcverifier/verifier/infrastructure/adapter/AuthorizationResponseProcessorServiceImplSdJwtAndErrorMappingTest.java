@@ -24,6 +24,9 @@ import es.in2.vcverifier.shared.domain.model.CertificateIdentity;
 import es.in2.vcverifier.shared.domain.model.CredentialAuthentication;
 import es.in2.vcverifier.shared.domain.model.SessionOrigin;
 import es.in2.vcverifier.shared.domain.model.sdjwt.SdJwtVerificationResult;
+import es.in2.vcverifier.verifier.domain.exception.CredentialNotEligibleException;
+import es.in2.vcverifier.verifier.domain.model.validation.SchemaProfile;
+import es.in2.vcverifier.verifier.domain.service.SchemaProfileRegistry;
 import es.in2.vcverifier.verifier.domain.exception.BumpedFormatTemporarilyDisabledException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialExpiredException;
 import es.in2.vcverifier.verifier.domain.exception.CredentialNotActiveException;
@@ -153,6 +156,8 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
     private DcqlProfileResolver dcqlProfileResolver;
     @Mock
     private CredentialValidator credentialValidator;
+    @Mock
+    private SchemaProfileRegistry schemaProfileRegistry;
 
     private AuthorizationResponseProcessorServiceImpl service;
     private RegisteredClient client;
@@ -172,7 +177,8 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
     private AuthorizationResponseProcessorServiceImpl newService(List<CredentialStatusVerifier> verifiers) {
         return new AuthorizationResponseProcessorServiceImpl(requestCache, codeCache, vpService, sdJwtService,
                 new ObjectMapper(), clientRepository, authorizationService, sse, backendConfig, crypto,
-                verifiers, dispatcher, verificationLogger, dcqlProfileResolver, credentialValidator);
+                verifiers, dispatcher, verificationLogger, dcqlProfileResolver, credentialValidator,
+                schemaProfileRegistry);
     }
 
     // --- login window ---
@@ -423,6 +429,63 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
         assertThrows(rejection.getClass(), () -> service.handleAuthResponse(STATE, SD_JWT_B64, TENANT));
 
         verify(sse).sendValidationFailed(STATE, "FORMAT_GATED", rejection.getMessage());
+        assertNoCodeIssued();
+    }
+
+    // --- login eligibility (EUD-404) ---
+
+    @Test
+    void sdJwt_profileOnlyForClientCredentials_isRejectedAsNotEligible() {
+        givenOpenLoginWith();
+        givenVerifiedSdJwt(Map.of("name", "x"));
+        givenDispatchedType();
+        givenGrantEligibility(Set.of("client_credentials"));
+
+        assertNotEligible(SD_JWT_B64);
+    }
+
+    @Test
+    void jwtVp_profileOnlyForClientCredentials_isRejectedAsNotEligible() throws Exception {
+        givenOpenLoginWith();
+        givenClientId();
+        givenBackendUrl();
+        when(vpService.extractCredentialFromVerifiablePresentationAsJsonNode(anyString()))
+                .thenReturn(new ObjectMapper().readTree("{}"));
+        givenDispatchedType();
+        givenGrantEligibility(Set.of("client_credentials"));
+
+        assertNotEligible(b64(vp(VP_NONCE_VALUE, List.of(CLIENT_ID))));
+    }
+
+    @Test
+    void profileWithoutGrants_isRejectedAsNotEligible() {
+        givenOpenLoginWith();
+        givenVerifiedSdJwt(Map.of("name", "x"));
+        givenDispatchedType();
+        givenGrantEligibility(Set.of());
+
+        assertNotEligible(SD_JWT_B64);
+    }
+
+    @Test
+    void credentialWithoutProfile_isRejectedAsNotEligible() {
+        givenOpenLoginWith();
+        givenVerifiedSdJwt(Map.of("name", "x"));
+        givenDispatchedType();
+        when(schemaProfileRegistry.findByConfigId("cfg")).thenReturn(Optional.empty());
+
+        assertNotEligible(SD_JWT_B64);
+    }
+
+    /** One SSE event, one verification log line (an error) and no code. */
+    private void assertNotEligible(String vpToken) {
+        var ex = assertThrows(CredentialNotEligibleException.class,
+                () -> service.handleAuthResponse(STATE, vpToken, TENANT));
+
+        verify(sse).sendValidationFailed(anyString(), anyString(), anyString());
+        verify(sse).sendValidationFailed(eq(STATE), eq("CREDENTIAL_NOT_ELIGIBLE"), anyString());
+        verify(verificationLogger).logVerifiedError("cfg", ex);
+        verify(verificationLogger, never()).logVerifiedOk(any());
         assertNoCodeIssued();
     }
 
@@ -816,7 +879,18 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
         when(clientRepository.findByClientId("client-id")).thenReturn(client);
     }
 
+    /** The credential is dispatched to a type whose profile can log in. */
     private void givenDispatch() {
+        givenDispatchedType();
+        givenGrantEligibility(Set.of("authorization_code"));
+    }
+
+    private void givenGrantEligibility(Set<String> grants) {
+        when(schemaProfileRegistry.findByConfigId("cfg")).thenReturn(Optional.of(
+                new SchemaProfile("cfg", null, null, null, grants, false, null, null)));
+    }
+
+    private void givenDispatchedType() {
         when(dispatcher.dispatch(any())).thenReturn(
                 DispatchDecision.permitted("cfg", CredentialFormat.LEGACY_V1_1, DispatchReason.BY_TYPE));
     }

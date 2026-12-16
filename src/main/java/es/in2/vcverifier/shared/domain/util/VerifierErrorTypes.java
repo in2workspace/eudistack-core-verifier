@@ -11,6 +11,7 @@ public enum VerifierErrorTypes {
     CREDENTIAL_REVOKED("credential_revoked"),
     CREDENTIAL_EXPIRED("credential_expired"),
     CREDENTIAL_NOT_ACTIVE("credential_not_active"),
+    CREDENTIAL_NOT_ELIGIBLE("credential_not_eligible"),
     CREDENTIAL_MAPPING_ERROR("credential_mapping_error"),
     ORGANIZATION_MISMATCH("organization_identifier_mismatch"),
     ISSUER_NOT_AUTHORIZED("issuer_not_authorized"),

@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-404, version 3.7.1)
+
+- **A person login no longer accepts machine attestations**: a wallet login is only completed with an attestation whose schema profile has `authorization_code` in `grant_eligibility`, whatever the DCQL profile asks for. A LEARCredentialMachine, an attestation without a schema profile or a profile without `grant_eligibility` is rejected: no authorization code and no SSO session, `403 credential_not_eligible` to the wallet, `validation_failed` with `CREDENTIAL_NOT_ELIGIBLE` over SSE, and `reason=CREDENTIAL_NOT_ELIGIBLE` in the `business.credential.verified` log line. `client_credentials` does not change.
+- **Before deploying**: the schema profiles of `eudistack-platform-dev` with the machine types limited to `client_credentials`, and the DCQL profile of `eudistack-platform-iac` without machine attestations, must be in the EFS of the environment (`efs-files-sync` of `verifier-core`, with restart). With the old profiles the Verifier still accepts machine attestations.
+
 ### Fixed (EUD-402)
 
 - **Corporate, professional body and public employee certificates can log in; representative certificates cannot**: a certificate with `organizationIdentifier` is no longer refused as `certificate_not_natural_person`. Seals are still told apart by the DSS qualification. A `QC for eSig` certificate is rejected as `certificate_representative` (403) when one of its `certificatePolicies` is a representative policy, or when it carries `organizationIdentifier` without an accepted entity-linked policy. Level, identity and tokens do not change.
