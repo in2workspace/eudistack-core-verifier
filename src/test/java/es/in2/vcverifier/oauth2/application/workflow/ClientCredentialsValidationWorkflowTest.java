@@ -20,9 +20,12 @@ import es.in2.vcverifier.shared.crypto.JWTService;
 import es.in2.vcverifier.shared.domain.exception.JWTVerificationException;
 import es.in2.vcverifier.verifier.domain.exception.InvalidScopeException;
 import es.in2.vcverifier.verifier.domain.service.VpService;
+import es.in2.vcverifier.verifier.infrastructure.adapter.schema.LocalSchemaProfileRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -100,6 +103,32 @@ class ClientCredentialsValidationWorkflowTest {
         verify(jwtService).verifyJWTWithECKey(CLIENT_ASSERTION, holderKey);
         verify(credentialVerificationLogger).logVerifiedOk("learcredential.machine.w3c.3");
         verify(credentialVerificationLogger, never()).logVerifiedError(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"learcredential.machine.w3c.3", "learcredential.machine.sd.1", "LEARCredentialMachine"})
+    @DisplayName("execute() still accepts a machine whose real profile only allows client_credentials (EUD-404)")
+    void execute_realMachineProfile_isEligible(String type) {
+        SchemaProfileRegistry realProfiles = new LocalSchemaProfileRegistry("src/test/resources/login-schemas");
+        assertThat(realProfiles.findByConfigId(type).orElseThrow().grantEligibility()).containsExactly("client_credentials");
+        ClientCredentialsValidationWorkflow realWorkflow = new ClientCredentialsValidationWorkflow(jwtService,
+                clientAssertionValidationService, vpService, credentialSchemaDispatcher, realProfiles,
+                credentialVerificationLogger);
+        SignedJWT signedJWT = mock(SignedJWT.class);
+        Payload payload = mock(Payload.class);
+        ObjectNode credential = buildMachineCredential();
+        when(jwtService.parseJWT(CLIENT_ASSERTION)).thenReturn(signedJWT);
+        when(jwtService.extractPayloadFromSignedJWT(signedJWT)).thenReturn(payload);
+        when(jwtService.extractClaimFromPayload(payload, "vp_token")).thenReturn(VP_TOKEN_B64);
+        when(vpService.extractCredentialFromVerifiablePresentationAsJsonNode(VP_TOKEN_RAW)).thenReturn(credential);
+        when(credentialSchemaDispatcher.dispatch(credential)).thenReturn(
+                DispatchDecision.permitted(type, CredentialFormat.BUMPED_V2_0, DispatchReason.BY_TYPE));
+        when(clientAssertionValidationService.verifyClientAssertionJWTClaims(CLIENT_ID, payload)).thenReturn(true);
+        when(vpService.extractHolderKey(VP_TOKEN_RAW)).thenReturn(mock(ECPublicKey.class));
+
+        assertThat(realWorkflow.validateClientCredentialsGrant(CLIENT_ID, CLIENT_ASSERTION)).isEqualTo(credential);
+
+        verify(credentialVerificationLogger).logVerifiedOk(type);
     }
 
     @Test
