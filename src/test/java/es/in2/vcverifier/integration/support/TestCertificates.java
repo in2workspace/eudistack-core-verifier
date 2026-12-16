@@ -116,6 +116,19 @@ public final class TestCertificates {
         return ":" + base64(certificate) + ":";
     }
 
+    public static String albHeader(X509Certificate... chain) {
+        StringBuilder pem = new StringBuilder();
+        for (X509Certificate certificate : chain) {
+            String body = base64(certificate);
+            pem.append("-----BEGIN CERTIFICATE-----\n");
+            for (int start = 0; start < body.length(); start += 64) {
+                pem.append(body, start, Math.min(start + 64, body.length())).append('\n');
+            }
+            pem.append("-----END CERTIFICATE-----\n");
+        }
+        return pem.toString().replace(" ", "%20").replace("\n", "%0A");
+    }
+
     public static String base64(X509Certificate certificate) {
         try {
             return Base64.getEncoder().encodeToString(certificate.getEncoded());

@@ -18,6 +18,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
@@ -226,6 +227,116 @@ class ClientCertificateReaderTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> reader.readChain(" ", NO_CHAIN))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Nested
+    @DisplayName("Load balancer header")
+    class LoadBalancerHeader {
+
+        @Test
+        void readChainFromAlb_percentEncodedPemWithLiteralPlus_isRead() throws Exception {
+            X509Certificate leaf = certificateWithPlusInItsBase64();
+            String header = albEncoded(pem(leaf));
+
+            assertThat(header).contains("+").contains("%20").contains("%0A");
+            assertThat(reader.readChainFromAlb(header)).containsExactly(leaf);
+        }
+
+        @Test
+        void readChainFromAlb_chain_givesTheCertificatesInOrder() throws Exception {
+            X509Certificate leaf = personCertificate("IDCES-12345678Z", null);
+            X509Certificate intermediate = personCertificate(null, null);
+            X509Certificate root = personCertificate(null, null);
+
+            List<X509Certificate> chain = reader.readChainFromAlb(albEncoded(pem(leaf) + pem(intermediate) + pem(root)));
+
+            assertThat(chain).containsExactly(leaf, intermediate, root);
+        }
+
+        @Test
+        void readChainFromAlb_lowercaseAndEncodedBase64Characters_areRead() throws Exception {
+            X509Certificate leaf = certificateWithPlusInItsBase64();
+            String header = albEncoded(pem(leaf)).replace("+", "%2b").replace("/", "%2F").replace("=", "%3d")
+                    .replace("%0A", "%0a");
+
+            assertThat(reader.readChainFromAlb(header)).containsExactly(leaf);
+        }
+
+        @Test
+        void readChainFromAlb_longerChain_fails() throws Exception {
+            String member = pem(personCertificate(null, null));
+
+            String fiveCertificates = albEncoded(member.repeat(5));
+
+            assertThatThrownBy(() -> reader.readChainFromAlb(fiveCertificates))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Client certificate chain has more than 4 certificates");
+        }
+
+        @ParameterizedTest
+        @CsvSource(delimiter = '|', value = {
+                "c2VjcmV0LXZhbHVl | not a PEM certificate chain",
+                "-----BEGIN%20CERTIFICATE-----%0Ac2VjcmV0LXZhbHVl%0A-----END%20CERTIFICATE----- | not an X.509 certificate",
+                "-----BEGIN%20CERTIFICATE-----%0Ac2VjcmV0LXZhbHVl= | not a PEM certificate chain",
+                "-----BEGIN%20CERTIFICATE-----%0Ac2VjcmV0%ZZ%0A-----END%20CERTIFICATE----- | not percent-encoded",
+                "-----BEGIN%20CERTIFICATE-----%0Ac2VjcmV0LXZhbHVl%0A-----END%20CERTIFICATE-----%2 | not percent-encoded",
+                "secret%0A-----BEGIN%20CERTIFICATE-----%0AMIIB%0A-----END%20CERTIFICATE----- | not a PEM certificate chain"
+        })
+        void readChainFromAlb_unreadableHeader_failsSayingWhyWithoutEchoingIt(String header, String reason) {
+            assertThatThrownBy(() -> reader.readChainFromAlb(header))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(reason)
+                    .hasMessageNotContaining("secret")
+                    .hasMessageNotContaining("c2VjcmV0");
+        }
+
+        @Test
+        void readChainFromAlb_withoutHeader_fails() {
+            assertThatThrownBy(() -> reader.readChainFromAlb(null)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> reader.readChainFromAlb(" ")).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        void readChain_withBothHeaders_readsTheLoadBalancerOne() throws Exception {
+            X509Certificate albLeaf = personCertificate("IDCES-12345678Z", null);
+            X509Certificate clientCertLeaf = personCertificate("IDCES-12345678Z", null);
+
+            List<X509Certificate> chain = reader.readChain(
+                    new ClientCertificateHeaders(albEncoded(pem(albLeaf)), byteSequence(clientCertLeaf), NO_CHAIN));
+
+            assertThat(chain).containsExactly(albLeaf);
+        }
+
+        @ParameterizedTest
+        @CsvSource(value = {"NULL", "' '"}, nullValues = "NULL")
+        void readChain_withoutTheLoadBalancerHeader_readsTheClientCertHeaders(String albHeader) throws Exception {
+            X509Certificate leaf = personCertificate("IDCES-12345678Z", null);
+            X509Certificate intermediate = personCertificate(null, null);
+
+            List<X509Certificate> chain = reader.readChain(
+                    new ClientCertificateHeaders(albHeader, byteSequence(leaf), List.of(byteSequence(intermediate))));
+
+            assertThat(chain).containsExactly(leaf, intermediate);
+        }
+
+        private static X509Certificate certificateWithPlusInItsBase64() throws Exception {
+            X509Certificate certificate = personCertificate("IDCES-12345678Z", null);
+            while (!Base64.getEncoder().encodeToString(certificate.getEncoded()).contains("+")) {
+                certificate = personCertificate("IDCES-12345678Z", null);
+            }
+            return certificate;
+        }
+
+        private static String pem(X509Certificate certificate) throws Exception {
+            return "-----BEGIN CERTIFICATE-----\n"
+                    + Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
+                    .encodeToString(certificate.getEncoded())
+                    + "\n-----END CERTIFICATE-----\n";
+        }
+
+        private static String albEncoded(String pem) {
+            return pem.replace(" ", "%20").replace("\n", "%0A");
+        }
     }
 
     @Nested

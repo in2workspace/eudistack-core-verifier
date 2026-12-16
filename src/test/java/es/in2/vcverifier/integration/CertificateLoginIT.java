@@ -183,6 +183,40 @@ class CertificateLoginIT {
     }
 
     @Test
+    void loadBalancerCertificateWithItsChain_logsInAndSendsTheChainToTheTrustValidation() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, true), DssStub.QC_WITH_QSCD);
+        X509Certificate intermediate = TestCertificates.selfSigned(PERSON);
+        Login login = openLogin("openid");
+
+        MvcResult result = certificateLogin(login.state(), null, TENANT, LOGIN_ORIGIN,
+                Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(certificate, intermediate)));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(DSS.lastChain()).containsExactly(TestCertificates.base64(intermediate));
+    }
+
+    @Test
+    void loadBalancerCertificate_isReadBeforeTheClientCertHeader() throws Exception {
+        X509Certificate albCertificate = DSS.answer(TestCertificates.naturalPerson(PERSON, true), DssStub.QC_WITH_QSCD);
+        X509Certificate revoked = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.REVOKED);
+        Login login = openLogin("openid");
+
+        MvcResult result = certificateLogin(login.state(), TestCertificates.header(revoked), TENANT, LOGIN_ORIGIN,
+                Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(albCertificate)));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void unreadableLoadBalancerCertificate_isRejectedAsMissing() throws Exception {
+        Login login = openLogin("openid");
+
+        assertRejected(certificateLogin(login.state(), null, TENANT, LOGIN_ORIGIN,
+                        Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, "not-a-certificate")),
+                401, "certificate_missing");
+    }
+
+    @Test
     void unreadableCertificate_isRejectedAsMissing() throws Exception {
         assertRejected(certificateLogin(openLogin("openid"), ":not-a-certificate:"), 401, "certificate_missing");
     }
@@ -427,6 +461,8 @@ class CertificateLoginIT {
                 .header(CertificateLoginFilter.CLIENT_CERT_HEADER, header));
         assertForbidden(post("/oidc/token").with(host(SECURE_HOST))
                 .header(CertificateLoginFilter.CLIENT_CERT_HEADER, header));
+        assertForbidden(post("/oidc/token").with(host(SECURE_HOST))
+                .header(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(certificate)));
         assertThat(DSS.calls()).isEqualTo(callsBefore);
     }
 

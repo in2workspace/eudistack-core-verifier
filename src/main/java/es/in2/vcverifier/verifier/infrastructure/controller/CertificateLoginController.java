@@ -5,6 +5,7 @@ import es.in2.vcverifier.shared.config.CertificateLoginFilter;
 import es.in2.vcverifier.shared.config.LoginApi;
 import es.in2.vcverifier.shared.config.LoginApiProblems;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.crypto.ClientCertificateHeaders;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
@@ -66,8 +67,10 @@ public class CertificateLoginController {
         Outcome outcome = certificateLoginWorkflow.login(
                 body.state(),
                 TenantDomainFilter.getCurrentTenant(request),
-                request.getHeader(CertificateLoginFilter.CLIENT_CERT_HEADER),
-                Collections.list(request.getHeaders(CertificateLoginFilter.CLIENT_CERT_CHAIN_HEADER)));
+                new ClientCertificateHeaders(
+                        request.getHeader(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER),
+                        request.getHeader(CertificateLoginFilter.CLIENT_CERT_HEADER),
+                        Collections.list(request.getHeaders(CertificateLoginFilter.CLIENT_CERT_CHAIN_HEADER))));
         return switch (outcome) {
             case Outcome.Completed(String redirectUri) -> ResponseEntity.ok(new CertificateLoginResponse(redirectUri));
             case Outcome.Rejected(CertificateLoginReason reason) -> rejected(problem(reason), request);
