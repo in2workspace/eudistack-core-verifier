@@ -31,7 +31,7 @@ final class DssReportTranslator {
     }
 
     static CertificateTrust translate(JsonNode reports, Instant now, Duration maxListAge) {
-        JsonNode certificate = reports.path("simpleCertificateReport").path("Certificate");
+        JsonNode certificate = simpleCertificate(reports);
         if (certificate.isMissingNode() || certificate.isNull()) {
             return rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
         }
@@ -61,12 +61,12 @@ final class DssReportTranslator {
     }
 
     static boolean passed(JsonNode reports) {
-        return PASSED.equals(text(reports.path("simpleCertificateReport").path("Certificate").path("Indication")));
+        return PASSED.equals(text(simpleCertificate(reports).path("Indication")));
     }
 
     static Set<String> trustServiceProviders(JsonNode reports) {
         Set<String> providers = new LinkedHashSet<>();
-        for (JsonNode chainItem : reports.path("simpleCertificateReport").path("Certificate").path("ChainItem")) {
+        for (JsonNode chainItem : simpleCertificate(reports).path("ChainItem")) {
             for (JsonNode anchor : chainItem.path("trustAnchor")) {
                 String provider = text(anchor.path("trustServiceProviderRegistrationId"));
                 if (!provider.isBlank()) {
@@ -75,6 +75,10 @@ final class DssReportTranslator {
             }
         }
         return providers;
+    }
+
+    private static JsonNode simpleCertificate(JsonNode reports) {
+        return reports.path("simpleCertificateReport").path("Certificate");
     }
 
     private static CertificateTrust fromQualification(String qualification) {

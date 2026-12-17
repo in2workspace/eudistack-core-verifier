@@ -105,22 +105,33 @@ public class ClientCertificateReader {
         while (index < header.length()) {
             char current = header.charAt(index);
             if (current == '%') {
-                int high = index + 2 < header.length() ? Character.digit(header.charAt(index + 1), 16) : -1;
-                int low = high < 0 ? -1 : Character.digit(header.charAt(index + 2), 16);
-                if (low < 0) {
-                    throw new IllegalArgumentException("Client certificate header is not percent-encoded");
-                }
-                decoded.write(high * 16 + low);
+                decoded.write(escapedByte(header, index));
                 index += 3;
             } else {
                 if (current > 0x7F) {
-                    throw new IllegalArgumentException("Client certificate header is not percent-encoded");
+                    throw notPercentEncoded();
                 }
                 decoded.write(current);
                 index++;
             }
         }
         return decoded.toString(StandardCharsets.US_ASCII);
+    }
+
+    private static int escapedByte(String header, int index) {
+        if (index + 2 >= header.length()) {
+            throw notPercentEncoded();
+        }
+        int high = Character.digit(header.charAt(index + 1), 16);
+        int low = Character.digit(header.charAt(index + 2), 16);
+        if (high < 0 || low < 0) {
+            throw notPercentEncoded();
+        }
+        return high * 16 + low;
+    }
+
+    private static IllegalArgumentException notPercentEncoded() {
+        return new IllegalArgumentException("Client certificate header is not percent-encoded");
     }
 
     private static X509Certificate certificate(String byteSequence) {
