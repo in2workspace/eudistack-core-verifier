@@ -1,5 +1,6 @@
 package es.in2.vcverifier.verifier.infrastructure.adapter.trustvalidation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -9,6 +10,7 @@ import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.port.CertificateTrustValidationPort;
 import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
+import es.in2.vcverifier.verifier.infrastructure.config.NotifiedEidProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +38,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -54,6 +57,7 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
     private final ObjectMapper objectMapper;
     private final TrustValidationProperties trustValidationProperties;
     private final CertificatePolicyProperties certificatePolicyProperties;
+    private final NotifiedEidProperties notifiedEidProperties;
     private final Clock clock;
 
     @Override
@@ -75,11 +79,17 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
                 log.warn("event=trust_validation_failed status={}", response.statusCode());
                 return new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
             }
-            CertificateTrust qualification = DssReportTranslator.translate(objectMapper.readTree(response.body()),
+            JsonNode reports = objectMapper.readTree(response.body());
+            CertificateTrust qualification = DssReportTranslator.translate(reports,
                     clock.instant(), trustValidationProperties.maxListAge());
-            CertificateTrust trust = qualification instanceof CertificateTrust.Trusted trusted
-                    ? certificateType(trusted, certificate)
-                    : qualification;
+            Set<String> trustServiceProviders = DssReportTranslator.trustServiceProviders(reports);
+            CertificateTrust trust = switch (qualification) {
+                case CertificateTrust.Trusted trusted -> certificateType(trusted, certificate, trustServiceProviders);
+                case CertificateTrust.Rejected(CertificateLoginReason reason)
+                        when reason == CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED && DssReportTranslator.passed(reports) ->
+                        notifiedEid(certificate, trustServiceProviders);
+                case CertificateTrust.Rejected _ -> qualification;
+            };
             log.info("event=trust_validation_done result={}", describe(trust));
             return trust;
         } catch (InterruptedException _) {
@@ -128,7 +138,8 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
         return subject.getRDNs(ORGANIZATION_IDENTIFIER).length > 0;
     }
 
-    private CertificateTrust certificateType(CertificateTrust.Trusted trusted, X509Certificate certificate) {
+    private CertificateTrust certificateType(CertificateTrust.Trusted trusted, X509Certificate certificate,
+                                             Set<String> trustServiceProviders) {
         Optional<List<String>> policies = policies(certificate);
         if (policies.isEmpty()) {
             log.warn("event=certificate_policies_unreadable");
@@ -137,9 +148,25 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
         boolean linkedToEntity = hasOrganizationIdentifier(certificate);
         CertificateTrust trust = CertificateTypeRule.apply(trusted, linkedToEntity, policies.get(),
                 certificatePolicyProperties);
-        return linkedToEntity && trust instanceof CertificateTrust.Trusted accepted
-                ? accepted.withKind(CertificateKind.ENTITY_LINKED)
-                : trust;
+        if (!(trust instanceof CertificateTrust.Trusted accepted)) {
+            return trust;
+        }
+        if (linkedToEntity) {
+            return accepted.withKind(CertificateKind.ENTITY_LINKED);
+        }
+        return NotifiedEidRule.issuedByAny(trustServiceProviders, notifiedEidProperties.notifiedEid())
+                ? accepted.withKind(CertificateKind.DNIE)
+                : accepted;
+    }
+
+    private CertificateTrust notifiedEid(X509Certificate certificate, Set<String> trustServiceProviders) {
+        Optional<List<String>> policies = policies(certificate);
+        if (policies.isEmpty()) {
+            log.warn("event=certificate_policies_unreadable");
+            return new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED);
+        }
+        return NotifiedEidRule.apply(policies.get(), hasOrganizationIdentifier(certificate), trustServiceProviders,
+                notifiedEidProperties.notifiedEid());
     }
 
     private static Optional<List<String>> policies(X509Certificate certificate) {

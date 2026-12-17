@@ -307,6 +307,49 @@ class CertificateLoginIT {
     }
 
     @Test
+    void identityCardAuthenticationCertificate_logsInWithSubstantialLevelAndHardwareKey() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.identityCardAuthentication(PERSON),
+                DssStub.UNQUALIFIED_FROM_THE_POLICE);
+        Login login = openLogin("openid");
+
+        MvcResult result = certificateLogin(login, TestCertificates.header(certificate));
+        JsonNode idToken = loginAndExchange(certificate, "openid profile");
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(objectMapper.readTree(result.getResponse().getContentAsString()).path("certificate_kind").asText())
+                .isEqualTo("dnie");
+        assertThat(idToken.path("acr").asText()).isEqualTo(SUBSTANTIAL);
+        assertThat(idToken.path("amr")).hasToString("[\"hwk\"]");
+    }
+
+    @Test
+    void identityCardAuthenticationPolicyOfAnotherProvider_isRejectedAsNotQualified() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.identityCardAuthentication(PERSON),
+                DssStub.UNQUALIFIED_FROM_ANOTHER_PROVIDER);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_not_qualified");
+    }
+
+    @Test
+    void certificateOfThePoliceWithAnotherPolicy_isRejectedAsNotQualified() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false),
+                DssStub.UNQUALIFIED_FROM_THE_POLICE);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_not_qualified");
+    }
+
+    @Test
+    void identityCardAuthenticationPolicyWithAnEntity_isRejectedAsNotANaturalPerson() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.entityLinked(PERSON, "VATES-Q0000000J",
+                TestCertificates.IDENTITY_CARD_AUTHENTICATION_POLICY), DssStub.UNQUALIFIED_FROM_THE_POLICE);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_not_natural_person");
+    }
+
+    @Test
     void representativeCertificate_isRejectedAsRepresentative() throws Exception {
         X509Certificate certificate = DSS.answer(
                 TestCertificates.representative(PERSON, "VATES-Q0000000J"), DssStub.QC);

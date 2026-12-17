@@ -23,14 +23,18 @@ public final class DssStub implements AutoCloseable {
 
     public static final String PATH = "/services/rest/certificate-validation/validateCertificate";
 
-    public record Report(String indication, String subIndication, String qualification) {
+    public record Report(String indication, String subIndication, String qualification, String trustServiceProvider) {
 
         public static Report qualified(String qualification) {
-            return new Report("PASSED", null, qualification);
+            return new Report("PASSED", null, qualification, null);
         }
 
         public static Report indeterminate(String subIndication) {
-            return new Report("INDETERMINATE", subIndication, "N/A");
+            return new Report("INDETERMINATE", subIndication, "N/A", null);
+        }
+
+        public static Report unqualified(String trustServiceProvider) {
+            return new Report("PASSED", null, "Cert for unknown type", trustServiceProvider);
         }
     }
 
@@ -40,6 +44,8 @@ public final class DssStub implements AutoCloseable {
     public static final Report REVOKED = Report.indeterminate("REVOKED_NO_POE");
     public static final Report EXPIRED = Report.indeterminate("OUT_OF_BOUNDS_NOT_REVOKED");
     public static final Report NO_CHAIN = Report.indeterminate("NO_CERTIFICATE_CHAIN_FOUND");
+    public static final Report UNQUALIFIED_FROM_THE_POLICE = Report.unqualified("VATES-S2816015H");
+    public static final Report UNQUALIFIED_FROM_ANOTHER_PROVIDER = Report.unqualified("VATES-Q0000000J");
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, Report> reports = new ConcurrentHashMap<>();
@@ -113,6 +119,11 @@ public final class DssStub implements AutoCloseable {
             certificate.put("SubIndication", report.subIndication());
         }
         certificate.put("qualificationAtValidation", report.qualification());
+        if (report.trustServiceProvider() != null) {
+            certificate.putArray("ChainItem").addObject().putArray("trustAnchor").addObject()
+                    .put("countryCode", "ES")
+                    .put("trustServiceProviderRegistrationId", report.trustServiceProvider());
+        }
         response.putObject("diagnosticData").putArray("TrustedList").addObject()
                 .put("CountryCode", "ES")
                 .put("LastLoading", Instant.now().toString());
