@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
+import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
@@ -110,7 +111,7 @@ class DssCertificateTrustValidationAdapterTest {
 
         CertificateTrust trust = adapter(Duration.ofSeconds(5)).validate(certificate, List.of(issuer));
 
-        assertThat(trust).isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")));
+        assertThat(trust).isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk"), CertificateKind.PERSONAL));
         JsonNode request = MAPPER.readTree(receivedBody.get());
         assertThat(request.at("/certificate/encodedCertificate").asText())
                 .isEqualTo(Base64.getEncoder().encodeToString(certificate.getEncoded()));
@@ -126,7 +127,7 @@ class DssCertificateTrustValidationAdapterTest {
         responseBody = passed(qualification);
 
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of()))
-                .isEqualTo(new CertificateTrust.Trusted(level, List.of(method)));
+                .isEqualTo(new CertificateTrust.Trusted(level, List.of(method), CertificateKind.ENTITY_LINKED));
     }
 
     @Test

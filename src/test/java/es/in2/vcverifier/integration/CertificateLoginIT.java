@@ -19,6 +19,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -196,15 +198,16 @@ class CertificateLoginIT {
     }
 
     @Test
-    void loadBalancerCertificate_isReadBeforeTheClientCertHeader() throws Exception {
+    void certificateHeadersOfBothEntries_areRejectedAsMissingWithoutValidation() throws Exception {
         X509Certificate albCertificate = DSS.answer(TestCertificates.naturalPerson(PERSON, true), DssStub.QC_WITH_QSCD);
-        X509Certificate revoked = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.REVOKED);
+        X509Certificate clientCertCertificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
         Login login = openLogin("openid");
+        int callsBefore = DSS.calls();
 
-        MvcResult result = certificateLogin(login.state(), TestCertificates.header(revoked), TENANT, LOGIN_ORIGIN,
-                Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(albCertificate)));
-
-        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertRejected(certificateLogin(login.state(), TestCertificates.header(clientCertCertificate), TENANT, LOGIN_ORIGIN,
+                        Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(albCertificate))),
+                401, "certificate_missing");
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
     }
 
     @Test
@@ -284,6 +287,23 @@ class CertificateLoginIT {
             assertThat(corporateToken.path(claim)).as(claim).isEqualTo(personalToken.path(claim));
         }
         assertThat(corporateToken.toString()).doesNotContain("VATES-Q0000000J", "ENTIDAD DE PRUEBAS");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, personal", "true, entity_linked"})
+    void completedLogin_returnsTheNameAndTheKindOfCertificateWithoutTheNumber(boolean corporate, String kind)
+            throws Exception {
+        X509Certificate certificate = DSS.answer(corporate
+                ? TestCertificates.corporate(PERSON, "VATES-Q0000000J")
+                : TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+
+        MvcResult result = certificateLogin(openLogin("openid"), TestCertificates.header(certificate));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
+        assertThat(body.path("display_name").asText()).isEqualTo("JOSE ANTONIO GARCIA FERNANDEZ");
+        assertThat(body.path("certificate_kind").asText()).isEqualTo(kind);
+        assertThat(body.toString()).doesNotContain(PERSON.number(), "VATES-Q0000000J");
     }
 
     @Test

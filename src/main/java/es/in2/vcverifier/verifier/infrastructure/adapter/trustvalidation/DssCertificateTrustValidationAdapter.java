@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
+import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.port.CertificateTrustValidationPort;
@@ -133,8 +134,12 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
             log.warn("event=certificate_policies_unreadable");
             return new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE);
         }
-        return CertificateTypeRule.apply(trusted, hasOrganizationIdentifier(certificate), policies.get(),
+        boolean linkedToEntity = hasOrganizationIdentifier(certificate);
+        CertificateTrust trust = CertificateTypeRule.apply(trusted, linkedToEntity, policies.get(),
                 certificatePolicyProperties);
+        return linkedToEntity && trust instanceof CertificateTrust.Trusted accepted
+                ? accepted.withKind(CertificateKind.ENTITY_LINKED)
+                : trust;
     }
 
     private static Optional<List<String>> policies(X509Certificate certificate) {
@@ -156,7 +161,8 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
 
     private static String describe(CertificateTrust trust) {
         return switch (trust) {
-            case CertificateTrust.Trusted(AssuranceLevel level, _) -> "trusted level=" + level.name();
+            case CertificateTrust.Trusted(AssuranceLevel level, _, CertificateKind kind) ->
+                    "trusted level=" + level.name() + " kind=" + kind.name();
             case CertificateTrust.Rejected(CertificateLoginReason reason) -> reason.value();
         };
     }

@@ -1,5 +1,6 @@
 package es.in2.vcverifier.verifier.infrastructure.controller;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import es.in2.vcverifier.shared.config.CertificateLoginFilter;
 import es.in2.vcverifier.shared.config.LoginApi;
@@ -9,6 +10,7 @@ import es.in2.vcverifier.shared.crypto.ClientCertificateHeaders;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
+import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collections;
+import java.util.Locale;
 
 @LoginApi
 @RestController
@@ -41,7 +44,10 @@ public class CertificateLoginController {
     public record CertificateLoginRequest(String state) {
     }
 
-    public record CertificateLoginResponse(@JsonProperty("redirect_uri") String redirectUri) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record CertificateLoginResponse(@JsonProperty("redirect_uri") String redirectUri,
+                                           @JsonProperty("display_name") String displayName,
+                                           @JsonProperty("certificate_kind") String certificateKind) {
     }
 
     private record Problem(HttpStatus status, String type, String title, String detail) {
@@ -72,7 +78,8 @@ public class CertificateLoginController {
                         request.getHeader(CertificateLoginFilter.CLIENT_CERT_HEADER),
                         Collections.list(request.getHeaders(CertificateLoginFilter.CLIENT_CERT_CHAIN_HEADER))));
         return switch (outcome) {
-            case Outcome.Completed(String redirectUri) -> ResponseEntity.ok(new CertificateLoginResponse(redirectUri));
+            case Outcome.Completed(String redirectUri, String displayName, CertificateKind kind) ->
+                    ResponseEntity.ok(new CertificateLoginResponse(redirectUri, displayName, kind.name().toLowerCase(Locale.ROOT)));
             case Outcome.Rejected(CertificateLoginReason reason) -> rejected(problem(reason), request);
         };
     }

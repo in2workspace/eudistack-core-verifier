@@ -15,6 +15,7 @@ import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableExceptio
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
+import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.model.audit.AuditedPerson;
 import es.in2.vcverifier.verifier.domain.model.audit.CertificateAuthenticationAudit;
@@ -23,6 +24,8 @@ import es.in2.vcverifier.verifier.domain.port.CertificateTrustValidationPort;
 import es.in2.vcverifier.verifier.domain.service.AuthorizationResponseProcessorService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -113,7 +116,8 @@ class CertificateLoginWorkflowTest {
 
         Outcome outcome = workflow.login(STATE, TENANT, HEADERS);
 
-        assertThat(outcome).isEqualTo(new Outcome.Completed("https://portal.example.com/callback?code=c&state=s-1"));
+        assertThat(outcome).isEqualTo(new Outcome.Completed("https://portal.example.com/callback?code=c&state=s-1",
+                "JOSE ANTONIO GARCIA FERNANDEZ", CertificateKind.PERSONAL));
         verify(certificateTrustValidationPort).validate(leaf, List.of(issuer));
         ArgumentCaptor<CertificateAuthentication> authentication = ArgumentCaptor.forClass(CertificateAuthentication.class);
         verify(authorizationResponseProcessorService).issueCodeForCertificateLogin(eq(STATE), eq(TENANT), authentication.capture());
@@ -389,7 +393,46 @@ class CertificateLoginWorkflowTest {
         doThrow(new IllegalStateException("audit down")).when(authenticationAuditPort).certificateAuthentication(any());
 
         assertThat(workflow.login(STATE, TENANT, HEADERS))
-                .isEqualTo(new Outcome.Completed("https://portal.example.com/callback"));
+                .isEqualTo(new Outcome.Completed("https://portal.example.com/callback",
+                        "JOSE ANTONIO GARCIA FERNANDEZ", CertificateKind.PERSONAL));
+    }
+
+    @Test
+    void login_returnsTheKindOfCertificateTheTrustValidationGives() {
+        givenOpenLogin(Map.of());
+        givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk"), CertificateKind.ENTITY_LINKED),
+                IDENTITY);
+        givenIssuedCode("https://portal.example.com/callback");
+
+        Outcome outcome = workflow.login(STATE, TENANT, HEADERS);
+
+        assertThat(((Outcome.Completed) outcome).kind()).isEqualTo(CertificateKind.ENTITY_LINKED);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "JOSE ANTONIO, NULL, JOSE ANTONIO",
+            "NULL, GARCIA FERNANDEZ, GARCIA FERNANDEZ",
+            "NULL, NULL, NULL"
+    }, nullValues = "NULL")
+    void login_namesThePersonWithTheGivenNameAndSurnameOnly(String givenName, String surname, String displayName) {
+        givenOpenLogin(Map.of());
+        givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")),
+                new CertificateIdentity(givenName, surname, "GARCIA FERNANDEZ JOSE ANTONIO - 12345678Z", null, "ES",
+                        "12345678Z"));
+        givenIssuedCode("https://portal.example.com/callback");
+
+        Outcome outcome = workflow.login(STATE, TENANT, HEADERS);
+
+        assertThat(((Outcome.Completed) outcome).displayName()).isEqualTo(displayName);
+    }
+
+    private void givenIssuedCode(String redirectUri) {
+        AuthResponseResult issued = mock(AuthResponseResult.class);
+        when(authorizationResponseProcessorService.issueCodeForCertificateLogin(eq(STATE), eq(TENANT), any()))
+                .thenReturn(Optional.of(issued));
+        when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq(TENANT), eq(issued), any(), anyString()))
+                .thenReturn(redirectUri);
     }
 
     @Test
