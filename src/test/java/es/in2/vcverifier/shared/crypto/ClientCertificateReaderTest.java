@@ -297,12 +297,34 @@ class ClientCertificateReaderTest {
         }
 
         @Test
-        void readChain_withBothHeaders_readsTheLoadBalancerOne() throws Exception {
+        void readChain_withTheHeadersOfBothEntries_fails() throws Exception {
             X509Certificate albLeaf = personCertificate("IDCES-12345678Z", null);
             X509Certificate clientCertLeaf = personCertificate("IDCES-12345678Z", null);
+            ClientCertificateHeaders headers =
+                    new ClientCertificateHeaders(albEncoded(pem(albLeaf)), byteSequence(clientCertLeaf), NO_CHAIN);
+
+            assertThatThrownBy(() -> reader.readChain(headers))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Client certificate headers of both entries");
+        }
+
+        @Test
+        void readChain_withTheLoadBalancerHeaderAndOnlyAClientCertChain_fails() throws Exception {
+            X509Certificate albLeaf = personCertificate("IDCES-12345678Z", null);
+            X509Certificate intermediate = personCertificate(null, null);
+            ClientCertificateHeaders headers = new ClientCertificateHeaders(
+                    albEncoded(pem(albLeaf)), null, List.of(byteSequence(intermediate)));
+
+            assertThatThrownBy(() -> reader.readChain(headers)).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @ParameterizedTest
+        @CsvSource(value = {"NULL", "' '"}, nullValues = "NULL")
+        void readChain_withOnlyTheLoadBalancerHeader_readsIt(String clientCert) throws Exception {
+            X509Certificate albLeaf = personCertificate("IDCES-12345678Z", null);
 
             List<X509Certificate> chain = reader.readChain(
-                    new ClientCertificateHeaders(albEncoded(pem(albLeaf)), byteSequence(clientCertLeaf), NO_CHAIN));
+                    new ClientCertificateHeaders(albEncoded(pem(albLeaf)), clientCert, NO_CHAIN));
 
             assertThat(chain).containsExactly(albLeaf);
         }

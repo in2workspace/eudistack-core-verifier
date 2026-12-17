@@ -65,10 +65,18 @@ public class ClientCertificateReader {
     }
 
     public List<X509Certificate> readChain(ClientCertificateHeaders headers) {
-        String albClientCert = headers.albClientCert();
-        return albClientCert != null && !albClientCert.isBlank()
-                ? readChainFromAlb(albClientCert)
+        boolean fromLoadBalancer = present(headers.albClientCert());
+        boolean fromClientCert = present(headers.clientCert()) || !headers.clientCertChain().isEmpty();
+        if (fromLoadBalancer && fromClientCert) {
+            throw new IllegalArgumentException("Client certificate headers of both entries");
+        }
+        return fromLoadBalancer
+                ? readChainFromAlb(headers.albClientCert())
                 : readChain(headers.clientCert(), headers.clientCertChain());
+    }
+
+    private static boolean present(String header) {
+        return header != null && !header.isBlank();
     }
 
     public List<X509Certificate> readChainFromAlb(String albClientCert) {
