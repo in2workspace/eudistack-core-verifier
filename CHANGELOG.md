@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-17
+
 ### Fixed (EUD-402)
 
 - **Corporate, professional body and public employee certificates can log in; representative certificates cannot**: a certificate with `organizationIdentifier` is no longer refused as `certificate_not_natural_person`. Seals are still told apart by the DSS qualification. A `QC for eSig` certificate is rejected as `certificate_representative` (403) when one of its `certificatePolicies` is a representative policy, or when it carries `organizationIdentifier` without an accepted entity-linked policy. Level, identity and tokens do not change.
@@ -18,8 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A machine without pre-registration must prove possession of its attestation key**: the `client_credentials` grant with a `client_assertion` now verifies the signature of the `client_assertion` with the key bound to the machine attestation (`cnf.jwk`, `cnf.kid`, or the `did:key` of `mandatee.id` for a `jwt_vc_json` attestation without `cnf`), and the presentation in `vp_token` must be signed by that same key. Before, a copy of the attestation was enough to get a token. A refusal answers `invalid_client` and leaves a `SystemAuthenticated` `Denied` with `InvalidAttestation`.
 - **The `client_assertion` lives 5 minutes at most**: it must carry `iat`, `exp` must be after `iat`, `exp - iat` cannot exceed 300 seconds (not configurable), and `iat` cannot be more than 60 seconds in the future. `iat` and `exp` are in seconds; an assertion with them in milliseconds is refused.
 - **Before deploying**: every system that asks for a token this way (Issuer and Wallet Unit Service audit clients, issuance portal, DOME adapter, the Verifier's own audit client) must sign the `client_assertion` and the presentation with the key of its attestation's `cnf`, with `iat` and `exp` in seconds.
-
-- **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
 ### Changed (EUD-390, version 3.7.0)
 
@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Audit event `SystemAuthenticated` identifies the system**: in a `Success`, the actor keeps the `client_id` as its id and now carries what the verified attestation says of the system: the name (`mandatee.domain`, otherwise `mandatee.serviceName`), the organization (`mandator.organizationIdentifier`) and the attestation id (`id`, otherwise `jti`). The details carry `attestation_type`. What the attestation does not have is left out, and `Denied` and `Failure` carry nothing of it. A text the audit trail cannot hold (over 256 characters, with control or invisible characters, with more than four combining marks in a row, or shaped like a token) counts as missing, so it does not stop the token. The catalogue does not change.
 - **The Verifier's own provider is the only one that handles `client_credentials`**: a refused machine gets `invalid_client`, and an internal failure `server_error`.
+
+## [Unreleased]
+
+- **Audit events `CertificateAuthentication` and `IamSessionEstablished`** (catalogue 2.4.0), logged and sent to the audit outbox without ever blocking the login. All the events of one login share its correlation id. The Verifier now emits under catalogue 2.4.0: deploy the Audit API with it first.
 
 ### Added (version 3.6.0)
 
