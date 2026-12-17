@@ -15,6 +15,7 @@ import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableExceptio
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.model.audit.AuditedPerson;
@@ -118,7 +119,7 @@ class CertificateLoginWorkflowTest {
 
         assertThat(outcome).isEqualTo(new Outcome.Completed("https://portal.example.com/callback?code=c&state=s-1",
                 "JOSE ANTONIO GARCIA FERNANDEZ", CertificateKind.PERSONAL));
-        verify(certificateTrustValidationPort).validate(leaf, List.of(issuer));
+        verify(certificateTrustValidationPort).validate(leaf, List.of(issuer), CertificateAddress.MAIN);
         ArgumentCaptor<CertificateAuthentication> authentication = ArgumentCaptor.forClass(CertificateAuthentication.class);
         verify(authorizationResponseProcessorService).issueCodeForCertificateLogin(eq(STATE), eq(TENANT), authentication.capture());
         assertThat(authentication.getValue()).isEqualTo(new CertificateAuthentication(SUBJECT, IDENTITY,
@@ -187,7 +188,7 @@ class CertificateLoginWorkflowTest {
     void login_rejectedByTheTrustValidation_returnsItsReasonWithoutIssuingACode() {
         givenOpenLogin(Map.of());
         when(clientCertificateReader.readChain(HEADERS)).thenReturn(List.of(leaf, issuer));
-        when(certificateTrustValidationPort.validate(leaf, List.of(issuer)))
+        when(certificateTrustValidationPort.validate(leaf, List.of(issuer), CertificateAddress.MAIN))
                 .thenReturn(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
 
         assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
@@ -475,9 +476,24 @@ class CertificateLoginWorkflowTest {
                 .build());
     }
 
+    @Test
+    void login_withTheLoadBalancerHeader_validatesThroughTheCompatibleAddress() {
+        ClientCertificateHeaders albHeaders = new ClientCertificateHeaders("-----BEGIN%20CERTIFICATE-----", null, List.of());
+        givenOpenLogin(Map.of());
+        when(clientCertificateReader.readChain(albHeaders)).thenReturn(List.of(leaf, issuer));
+        when(clientCertificateReader.read(leaf)).thenReturn(
+                new ClientCertificate(IDENTITY, "CN=AC DNIE 004", "ab12", NOW.plusSeconds(86_400)));
+        when(certificateTrustValidationPort.validate(leaf, List.of(issuer), CertificateAddress.COMPATIBLE))
+                .thenReturn(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+
+        assertThat(workflow.login(STATE, TENANT, albHeaders))
+                .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+        verify(certificateTrustValidationPort).validate(leaf, List.of(issuer), CertificateAddress.COMPATIBLE);
+    }
+
     private void givenCertificate(CertificateTrust trust, CertificateIdentity identity) {
         when(clientCertificateReader.readChain(HEADERS)).thenReturn(List.of(leaf, issuer));
-        when(certificateTrustValidationPort.validate(leaf, List.of(issuer))).thenReturn(trust);
+        when(certificateTrustValidationPort.validate(leaf, List.of(issuer), CertificateAddress.MAIN)).thenReturn(trust);
         when(clientCertificateReader.read(leaf)).thenReturn(
                 new ClientCertificate(identity, "CN=AC FNMT Usuarios", "ab12", NOW.plusSeconds(86_400)));
         if (identity.personalAdministrativeNumber() != null) {

@@ -13,6 +13,7 @@ import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableException;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
@@ -96,7 +97,8 @@ public class CertificateLoginWorkflow {
         }
 
         ClientCertificate certificate = clientCertificateReader.read(chain.getFirst());
-        CertificateTrust trust = certificateTrustValidationPort.validate(chain.getFirst(), chain.subList(1, chain.size()));
+        CertificateTrust trust = certificateTrustValidationPort.validate(chain.getFirst(), chain.subList(1, chain.size()),
+                address(headers));
         if (!(trust instanceof CertificateTrust.Trusted(AssuranceLevel level, List<String> amr, CertificateKind kind))) {
             return audited(tenant, correlationId, clientId, ((CertificateTrust.Rejected) trust).reason(), certificate);
         }
@@ -132,6 +134,11 @@ public class CertificateLoginWorkflow {
             log.warn("event=certificate_login_completion_failed clientId={}", sanitize(issued.get().clientId()));
             return rejected(CertificateLoginReason.INTERNAL_ERROR);
         }
+    }
+
+    private static CertificateAddress address(ClientCertificateHeaders headers) {
+        String albClientCert = headers.albClientCert();
+        return albClientCert != null && !albClientCert.isBlank() ? CertificateAddress.COMPATIBLE : CertificateAddress.MAIN;
     }
 
     private static String displayName(CertificateIdentity identity) {

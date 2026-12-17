@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
@@ -37,6 +38,7 @@ import java.time.Clock;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -61,7 +63,8 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
     private final Clock clock;
 
     @Override
-    public CertificateTrust validate(X509Certificate certificate, List<X509Certificate> chain) {
+    public CertificateTrust validate(X509Certificate certificate, List<X509Certificate> chain,
+                                     CertificateAddress address) {
         String url = trustValidationProperties.url();
         if (url == null || url.isBlank()) {
             log.warn("event=trust_validation_not_configured");
@@ -90,7 +93,8 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
                         notifiedEid(certificate, trustServiceProviders);
                 case CertificateTrust.Rejected _ -> qualification;
             };
-            log.info("event=trust_validation_done result={}", describe(trust));
+            log.info("event=trust_validation_done certificate_address={} result={}",
+                    address.name().toLowerCase(Locale.ROOT), describe(trust));
             return trust;
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();

@@ -211,6 +211,20 @@ class CertificateLoginIT {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void trustValidationLog_tellsTheAddressTheCertificateCameThrough(CapturedOutput output) throws Exception {
+        X509Certificate main = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        X509Certificate compatible = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+
+        certificateLogin(openLogin("openid"), TestCertificates.header(main));
+        assertThat(output.getAll()).contains("event=trust_validation_done certificate_address=main ");
+
+        certificateLogin(openLogin("openid").state(), null, TENANT, LOGIN_ORIGIN,
+                Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(compatible)));
+        assertThat(output.getAll()).contains("event=trust_validation_done certificate_address=compatible ");
+    }
+
+    @Test
     void unreadableLoadBalancerCertificate_isRejectedAsMissing() throws Exception {
         Login login = openLogin("openid");
 
