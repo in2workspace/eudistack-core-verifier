@@ -4,6 +4,7 @@ import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.List;
+import java.util.Set;
 
 @ConfigurationProperties(prefix = "verifier.certificate-login")
 public record NotifiedEidProperties(List<NotifiedEid> notifiedEid) {
@@ -17,10 +18,12 @@ public record NotifiedEidProperties(List<NotifiedEid> notifiedEid) {
     public record NotifiedEid(
             String name,
             List<String> policies,
-            List<String> trustServiceProviders,
+            String tspId,
             AssuranceLevel level,
             List<String> amr
     ) {
+
+        private static final Set<String> TSP_ID_TYPES = Set.of("VAT", "NTR", "PSD", "LEI");
 
         public NotifiedEid {
             if (name == null || name.isBlank()) {
@@ -28,7 +31,7 @@ public record NotifiedEidProperties(List<NotifiedEid> notifiedEid) {
             }
             name = name.trim();
             policies = policies(name, policies);
-            trustServiceProviders = texts(name, "trust-service-providers", trustServiceProviders);
+            tspId = tspId(name, tspId);
             if (level == null) {
                 throw new IllegalArgumentException(PREFIX + " '" + name + "' has no level");
             }
@@ -43,6 +46,35 @@ public record NotifiedEidProperties(List<NotifiedEid> notifiedEid) {
                 }
             }
             return trimmed;
+        }
+
+        private static String tspId(String name, String tspId) {
+            if (tspId == null || tspId.isBlank()) {
+                throw new IllegalArgumentException(PREFIX + " '" + name + "' has no tsp-id");
+            }
+            String trimmed = tspId.trim();
+            if (!isTspId(trimmed)) {
+                throw new IllegalArgumentException(PREFIX + " '" + name + "' has a malformed tsp-id: '" + trimmed + "'");
+            }
+            return trimmed;
+        }
+
+        static boolean isTspId(String value) {
+            if (value.length() < 7 || value.charAt(5) != '-' || !TSP_ID_TYPES.contains(value.substring(0, 3))) {
+                return false;
+            }
+            boolean country = isUpperLetter(value.charAt(3)) && isUpperLetter(value.charAt(4));
+            String identifier = value.substring(6);
+            return country && isAlphanumeric(identifier.charAt(0))
+                    && identifier.chars().allMatch(c -> isAlphanumeric(c) || c == '-');
+        }
+
+        private static boolean isUpperLetter(int c) {
+            return c >= 'A' && c <= 'Z';
+        }
+
+        private static boolean isAlphanumeric(int c) {
+            return isUpperLetter(c) || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
         }
 
         private static List<String> texts(String name, String list, List<String> values) {

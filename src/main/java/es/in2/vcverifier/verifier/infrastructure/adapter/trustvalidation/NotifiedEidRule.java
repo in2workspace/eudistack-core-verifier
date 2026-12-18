@@ -31,6 +31,6 @@ final class NotifiedEidRule {
     }
 
     private static boolean issuedBy(NotifiedEid scheme, Set<String> trustServiceProviders) {
-        return scheme.trustServiceProviders().stream().anyMatch(trustServiceProviders::contains);
+        return trustServiceProviders.contains(scheme.tspId());
     }
 }

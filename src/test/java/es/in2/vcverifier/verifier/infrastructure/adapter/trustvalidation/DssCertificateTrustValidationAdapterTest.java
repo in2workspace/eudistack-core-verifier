@@ -61,7 +61,7 @@ class DssCertificateTrustValidationAdapterTest {
     private static final String POLICE = "VATES-S2816015H";
     private static final String IDENTITY_CARD_AUTHENTICATION = "2.16.724.1.2.2.2.4";
     private static final NotifiedEidProperties NOTIFIED_EID = new NotifiedEidProperties(List.of(
-            new NotifiedEidProperties.NotifiedEid("dnie", List.of(IDENTITY_CARD_AUTHENTICATION), List.of(POLICE),
+            new NotifiedEidProperties.NotifiedEid("dnie", List.of(IDENTITY_CARD_AUTHENTICATION), POLICE,
                     AssuranceLevel.SUBSTANTIAL, List.of("hwk"))));
 
     private HttpServer server;
