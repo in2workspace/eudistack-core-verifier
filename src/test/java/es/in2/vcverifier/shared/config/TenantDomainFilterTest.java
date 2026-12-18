@@ -287,6 +287,68 @@ class TenantDomainFilterTest {
     }
 
     // ──────────────────────────────────────────────────────────
+    // Tenant query parameter of the certificate login
+    // ──────────────────────────────────────────────────────────
+
+    @Nested
+    class CertificateLoginQuery {
+
+        @BeforeEach
+        void certificateLogin() {
+            when(request.getServletPath()).thenReturn(CertificateLoginFilter.CERTIFICATE_LOGIN_PATH);
+            when(request.getServerName()).thenReturn("secure-d.dev.eudistack.net");
+        }
+
+        @Test
+        void doFilterInternal_tenantInTheQuery_setsTenantAttribute() throws Exception {
+            when(request.getQueryString()).thenReturn("tenant=CGCOM");
+
+            filter.doFilterInternal(request, response, chain);
+
+            verify(request).setAttribute(TENANT_ATTRIBUTE, "cgcom");
+        }
+
+        @Test
+        void doFilterInternal_tenantAmongOtherParameters_setsTenantAttribute() throws Exception {
+            when(request.getQueryString()).thenReturn("lang=es&tenant=cgcom");
+
+            filter.doFilterInternal(request, response, chain);
+
+            verify(request).setAttribute(TENANT_ATTRIBUTE, "cgcom");
+        }
+
+        @Test
+        void doFilterInternal_headerAndQuery_headerWins() throws Exception {
+            when(request.getHeader(X_TENANT_HEADER)).thenReturn("kpmg");
+            when(request.getQueryString()).thenReturn("tenant=cgcom");
+
+            filter.doFilterInternal(request, response, chain);
+
+            verify(request).setAttribute(TENANT_ATTRIBUTE, "kpmg");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"tenant=", "tenant=cg%20com", "tenant=cg.com", "other=cgcom", "xtenant=cgcom"})
+        void doFilterInternal_noValidTenantInTheQuery_fallsBackToTheHostname(String query) throws Exception {
+            when(request.getQueryString()).thenReturn(query);
+
+            filter.doFilterInternal(request, response, chain);
+
+            verify(request).setAttribute(TENANT_ATTRIBUTE, "secure-d");
+        }
+
+        @Test
+        void doFilterInternal_tenantInTheQueryOfAnotherPath_isIgnored() throws Exception {
+            when(request.getServletPath()).thenReturn("/oidc/authorize");
+            when(request.getQueryString()).thenReturn("tenant=cgcom");
+
+            filter.doFilterInternal(request, response, chain);
+
+            verify(request).setAttribute(TENANT_ATTRIBUTE, "secure-d");
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────
     // getCurrentTenant helper
     // ──────────────────────────────────────────────────────────
 

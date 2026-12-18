@@ -18,6 +18,7 @@ class CertificateLoginFilterTest {
 
     private static final String LOGIN_PATH = "/api/login/certificate";
     private static final String CERTIFICATE = ":MIIB:";
+    private static final String ALB_CERTIFICATE = "-----BEGIN%20CERTIFICATE-----%0AMIIB%0A-----END%20CERTIFICATE-----%0A";
 
     private final CertificateLoginFilter filter = new CertificateLoginFilter();
 
@@ -27,6 +28,14 @@ class CertificateLoginFilterTest {
         MockHttpServletRequest request = request(method, LOGIN_PATH);
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_HEADER, CERTIFICATE);
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_CHAIN_HEADER, ":MIIC:");
+
+        assertLetThrough(request);
+    }
+
+    @Test
+    void certificateLogin_withTheLoadBalancerCertificateHeader_isLetThrough() throws Exception {
+        MockHttpServletRequest request = request("POST", LOGIN_PATH);
+        request.addHeader(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, ALB_CERTIFICATE);
 
         assertLetThrough(request);
     }
@@ -42,7 +51,10 @@ class CertificateLoginFilterTest {
             "POST, /oidc/token, Client-Cert",
             "POST, /api/login/wallet, Client-Cert-Chain",
             "GET, /health, Client-Cert",
-            "POST, /api/login/certificate/x, Client-Cert"
+            "POST, /api/login/certificate/x, Client-Cert",
+            "GET, /oidc/authorize, X-Amzn-Mtls-Clientcert",
+            "POST, /api/login/wallet, X-Amzn-Mtls-Clientcert",
+            "POST, /api/login/certificate/x, X-Amzn-Mtls-Clientcert"
     })
     void otherPath_withACertificateHeader_isForbidden(String method, String path, String header) throws Exception {
         MockHttpServletRequest request = request(method, path);

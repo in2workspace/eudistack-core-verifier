@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
+import es.in2.vcverifier.verifier.infrastructure.config.NotifiedEidProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
@@ -55,6 +57,11 @@ class DssCertificateTrustValidationAdapterTest {
     private static final String SPANISH_REPRESENTATIVE = "2.16.724.1.3.5.8";
     private static final CertificatePolicyProperties LISTS = new CertificatePolicyProperties(
             List.of(SPANISH_REPRESENTATIVE), List.of("1.3.6.1.4.1.13177.10.1.2"));
+    private static final String POLICE = "VATES-S2816015H";
+    private static final String IDENTITY_CARD_AUTHENTICATION = "2.16.724.1.2.2.2.4";
+    private static final NotifiedEidProperties NOTIFIED_EID = new NotifiedEidProperties(List.of(
+            new NotifiedEidProperties.NotifiedEid("dnie", List.of(IDENTITY_CARD_AUTHENTICATION), POLICE,
+                    AssuranceLevel.SUBSTANTIAL, List.of("hwk"))));
 
     private HttpServer server;
     private final AtomicReference<String> receivedBody = new AtomicReference<>();
@@ -108,7 +115,7 @@ class DssCertificateTrustValidationAdapterTest {
         X509Certificate certificate = certificate(false);
         X509Certificate issuer = certificate(false);
 
-        CertificateTrust trust = adapter(Duration.ofSeconds(5)).validate(certificate, List.of(issuer));
+        CertificateTrust trust = adapter(Duration.ofSeconds(5)).validate(certificate, List.of(issuer), CertificateAddress.MAIN);
 
         assertThat(trust).isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")));
         JsonNode request = MAPPER.readTree(receivedBody.get());
@@ -125,7 +132,7 @@ class DssCertificateTrustValidationAdapterTest {
             String qualification, AssuranceLevel level, String method) throws Exception {
         responseBody = passed(qualification);
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Trusted(level, List.of(method)));
     }
 
@@ -133,7 +140,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_representativePolicy_isRejectedAsRepresentative() throws Exception {
         responseBody = passed("QC for eSig");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, SPANISH_REPRESENTATIVE), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, SPANISH_REPRESENTATIVE), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
     }
 
@@ -141,7 +148,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_entityLinkedWithoutAnAcceptedPolicy_isRejectedAsRepresentative() throws Exception {
         responseBody = passed("QC for eSig");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
     }
 
@@ -149,7 +156,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_entityLinkedWithMalformedPolicies_isRejectedAsRepresentative() throws Exception {
         responseBody = passed("QC for eSig");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
     }
 
@@ -157,7 +164,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_personWithMalformedPolicies_isRejectedAsRepresentative() throws Exception {
         responseBody = passed("QC for eSig");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(false), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
     }
 
@@ -165,7 +172,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_sealWithMalformedPolicies_isNotANaturalPerson() throws Exception {
         responseBody = passed("QC for eSeal");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
     }
 
@@ -173,7 +180,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_sealWithOrganizationIdentifier_isNotANaturalPerson() throws Exception {
         responseBody = passed("QC for eSeal with QSCD");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, SPANISH_REPRESENTATIVE), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, SPANISH_REPRESENTATIVE), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
     }
 
@@ -181,7 +188,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_notQualifiedWithAnAcceptedPolicy_isNotQualified() throws Exception {
         responseBody = passed("N/A");
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
     }
 
@@ -190,7 +197,7 @@ class DssCertificateTrustValidationAdapterTest {
         status = 500;
         responseBody = "{}";
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
@@ -198,7 +205,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_unreadableResponse_isUnavailable() throws Exception {
         responseBody = "not json";
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
@@ -206,7 +213,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_noAnswerWithinTheTimeout_isUnavailable() throws Exception {
         answerLate = true;
 
-        assertThat(adapter(Duration.ofMillis(200)).validate(certificate(false), List.of()))
+        assertThat(adapter(Duration.ofMillis(200)).validate(certificate(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
@@ -216,7 +223,7 @@ class DssCertificateTrustValidationAdapterTest {
         X509Certificate certificate = certificate(false);
         long start = System.nanoTime();
 
-        CertificateTrust trust = adapter(Duration.ofMillis(300)).validate(certificate, List.of());
+        CertificateTrust trust = adapter(Duration.ofMillis(300)).validate(certificate, List.of(), CertificateAddress.MAIN);
 
         assertThat(trust).isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
@@ -226,7 +233,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_responseLargerThanTheLimit_isUnavailable() throws Exception {
         responseBody = PASSED_WITH_QSCD + " ".repeat(DssCertificateTrustValidationAdapter.MAX_RESPONSE_BYTES);
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
@@ -234,7 +241,7 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_serviceNotReachable_isUnavailable() throws Exception {
         server.stop(0);
 
-        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of()))
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
@@ -242,9 +249,9 @@ class DssCertificateTrustValidationAdapterTest {
     void validate_withoutConfiguredUrl_isUnavailableWithoutCallingTheService() throws Exception {
         DssCertificateTrustValidationAdapter adapter = new DssCertificateTrustValidationAdapter(
                 HttpClient.newHttpClient(), MAPPER, new TrustValidationProperties(" ", null, null), LISTS,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                NOTIFIED_EID, Clock.fixed(NOW, ZoneOffset.UTC));
 
-        assertThat(adapter.validate(certificate(false), List.of()))
+        assertThat(adapter.validate(certificate(false), List.of(), CertificateAddress.MAIN))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
         assertThat(receivedBody.get()).isNull();
     }
@@ -252,7 +259,81 @@ class DssCertificateTrustValidationAdapterTest {
     private DssCertificateTrustValidationAdapter adapter(Duration timeout) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/dss/";
         return new DssCertificateTrustValidationAdapter(HttpClient.newHttpClient(), MAPPER,
-                new TrustValidationProperties(url, timeout, null), LISTS, Clock.fixed(NOW, ZoneOffset.UTC));
+                new TrustValidationProperties(url, timeout, null), LISTS, NOTIFIED_EID, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void validate_unqualifiedIdentityCardAuthenticationOfThePolice_isTrustedWithTheLevelOfTheScheme() throws Exception {
+        responseBody = passedWithAnchor("Cert for unknown type", POLICE);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, IDENTITY_CARD_AUTHENTICATION), List.of(), CertificateAddress.MAIN))
+                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("hwk")));
+    }
+
+    @Test
+    void validate_unqualifiedPolicySubBranchOfTheScheme_isTrusted() throws Exception {
+        responseBody = passedWithAnchor("Cert for unknown type", POLICE);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, IDENTITY_CARD_AUTHENTICATION + ".1"), List.of(), CertificateAddress.MAIN))
+                .isInstanceOf(CertificateTrust.Trusted.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "VATES-Q0000000J, 2.16.724.1.2.2.2.4",
+            "VATES-S2816015H, 2.16.724.1.2.2.2.3",
+            "NULL, 2.16.724.1.2.2.2.4"
+    }, nullValues = "NULL")
+    void validate_unqualifiedOutsideTheScheme_isNotQualified(String provider, String policy) throws Exception {
+        responseBody = provider == null ? passed("Cert for unknown type") : passedWithAnchor("Cert for unknown type", provider);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, policy), List.of(), CertificateAddress.MAIN))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+    }
+
+    @Test
+    void validate_unqualifiedIdentityCardAuthenticationWithAnEntity_isNotANaturalPerson() throws Exception {
+        responseBody = passedWithAnchor("Cert for unknown type", POLICE);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, IDENTITY_CARD_AUTHENTICATION), List.of(), CertificateAddress.MAIN))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
+    }
+
+    @Test
+    void validate_unqualifiedWithoutReadablePolicies_isNotQualified() throws Exception {
+        responseBody = passedWithAnchor("Cert for unknown type", POLICE);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(false), List.of(), CertificateAddress.MAIN))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+    }
+
+    @Test
+    void validate_failedWithTheSchemeData_isStillNotQualified() throws Exception {
+        responseBody = """
+                {"simpleCertificateReport":{"Certificate":{"Indication":"FAILED","SubIndication":"CHAIN_CONSTRAINTS_FAILURE",
+                "qualificationAtValidation":"N/A","ChainItem":[{"trustAnchor":[{"trustServiceProviderRegistrationId":"%s"}]}]}},
+                "diagnosticData":{"TrustedList":[{"LastLoading":"2026-10-22T11:00:00Z"}]}}
+                """.formatted(POLICE);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, IDENTITY_CARD_AUTHENTICATION), List.of(), CertificateAddress.MAIN))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+    }
+
+    @Test
+    void validate_qualifiedSignatureOfThePolice_isTheIdentityCard() throws Exception {
+        responseBody = passedWithAnchor("QC for eSig with QSCD", POLICE);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, "2.16.724.1.2.2.2.3"), List.of(), CertificateAddress.MAIN))
+                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")));
+    }
+
+    private static String passedWithAnchor(String qualification, String provider) {
+        return """
+                {"simpleCertificateReport":{"Certificate":{"Indication":"PASSED","SubIndication":null,
+                "qualificationAtValidation":"%s",
+                "ChainItem":[{"trustAnchor":null},{"trustAnchor":[{"trustServiceProviderRegistrationId":"%s"}]}]}},
+                "diagnosticData":{"TrustedList":[{"LastLoading":"2026-10-22T11:00:00Z"}]}}
+                """.formatted(qualification, provider);
     }
 
     private static String passed(String qualification) {

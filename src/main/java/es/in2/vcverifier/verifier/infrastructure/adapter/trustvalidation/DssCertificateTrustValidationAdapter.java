@@ -1,13 +1,16 @@
 package es.in2.vcverifier.verifier.infrastructure.adapter.trustvalidation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.port.CertificateTrustValidationPort;
 import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
+import es.in2.vcverifier.verifier.infrastructure.config.NotifiedEidProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,7 +37,9 @@ import java.time.Clock;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -53,10 +58,12 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
     private final ObjectMapper objectMapper;
     private final TrustValidationProperties trustValidationProperties;
     private final CertificatePolicyProperties certificatePolicyProperties;
+    private final NotifiedEidProperties notifiedEidProperties;
     private final Clock clock;
 
     @Override
-    public CertificateTrust validate(X509Certificate certificate, List<X509Certificate> chain) {
+    public CertificateTrust validate(X509Certificate certificate, List<X509Certificate> chain,
+                                     CertificateAddress address) {
         String url = trustValidationProperties.url();
         if (url == null || url.isBlank()) {
             log.warn("event=trust_validation_not_configured");
@@ -74,12 +81,19 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
                 log.warn("event=trust_validation_failed status={}", response.statusCode());
                 return new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
             }
-            CertificateTrust qualification = DssReportTranslator.translate(objectMapper.readTree(response.body()),
+            JsonNode reports = objectMapper.readTree(response.body());
+            CertificateTrust qualification = DssReportTranslator.translate(reports,
                     clock.instant(), trustValidationProperties.maxListAge());
-            CertificateTrust trust = qualification instanceof CertificateTrust.Trusted trusted
-                    ? certificateType(trusted, certificate)
-                    : qualification;
-            log.info("event=trust_validation_done result={}", describe(trust));
+            Set<String> trustServiceProviders = DssReportTranslator.trustServiceProviders(reports);
+            CertificateTrust trust = switch (qualification) {
+                case CertificateTrust.Trusted trusted -> certificateType(trusted, certificate);
+                case CertificateTrust.Rejected(CertificateLoginReason reason)
+                        when reason == CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED && DssReportTranslator.passed(reports) ->
+                        notifiedEid(certificate, trustServiceProviders);
+                case CertificateTrust.Rejected _ -> qualification;
+            };
+            log.info("event=trust_validation_done certificate_address={} result={}",
+                    address.name().toLowerCase(Locale.ROOT), describe(trust));
             return trust;
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
@@ -135,6 +149,16 @@ public class DssCertificateTrustValidationAdapter implements CertificateTrustVal
         }
         return CertificateTypeRule.apply(trusted, hasOrganizationIdentifier(certificate), policies.get(),
                 certificatePolicyProperties);
+    }
+
+    private CertificateTrust notifiedEid(X509Certificate certificate, Set<String> trustServiceProviders) {
+        Optional<List<String>> policies = policies(certificate);
+        if (policies.isEmpty()) {
+            log.warn("event=certificate_policies_unreadable");
+            return new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED);
+        }
+        return NotifiedEidRule.apply(policies.get(), hasOrganizationIdentifier(certificate), trustServiceProviders,
+                notifiedEidProperties.notifiedEid());
     }
 
     private static Optional<List<String>> policies(X509Certificate certificate) {

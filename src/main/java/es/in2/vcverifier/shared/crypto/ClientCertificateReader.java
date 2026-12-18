@@ -11,6 +11,8 @@ import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
@@ -35,6 +37,9 @@ public class ClientCertificateReader {
     private static final String SPAIN = "ES";
     private static final Pattern SEMANTIC_IDENTIFIER = Pattern.compile("^(?:IDC|PAS)([A-Z]{2})-(.+)$");
     private static final Pattern PERCENT_ENCODED_BASE64 = Pattern.compile("%(2B|2F|3D)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PEM_CERTIFICATE = Pattern.compile(
+            "-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\\s]*)-----END CERTIFICATE-----");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s");
     private static final Pattern DNI_OR_NIE = Pattern.compile("^([XYZ]\\d{7}|\\d{8})([A-Z])$");
     private static final String NIE_PREFIXES = "XYZ";
     private static final String CONTROL_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE";
@@ -59,6 +64,76 @@ public class ClientCertificateReader {
         return members.stream().map(member -> certificate(member.strip())).toList();
     }
 
+    public List<X509Certificate> readChain(ClientCertificateHeaders headers) {
+        boolean fromLoadBalancer = present(headers.albClientCert());
+        boolean fromClientCert = present(headers.clientCert()) || !headers.clientCertChain().isEmpty();
+        if (fromLoadBalancer && fromClientCert) {
+            throw new IllegalArgumentException("Client certificate headers of both entries");
+        }
+        return fromLoadBalancer
+                ? readChainFromAlb(headers.albClientCert())
+                : readChain(headers.clientCert(), headers.clientCertChain());
+    }
+
+    private static boolean present(String header) {
+        return header != null && !header.isBlank();
+    }
+
+    public List<X509Certificate> readChainFromAlb(String albClientCert) {
+        if (albClientCert == null || albClientCert.isBlank()) {
+            throw new IllegalArgumentException("No client certificate header");
+        }
+        String pem = percentDecodedPem(albClientCert);
+        Matcher block = PEM_CERTIFICATE.matcher(pem);
+        List<String> members = new ArrayList<>();
+        while (block.find()) {
+            members.add(block.group(1));
+        }
+        if (members.isEmpty() || !PEM_CERTIFICATE.matcher(pem).replaceAll("").isBlank()) {
+            throw new IllegalArgumentException("Client certificate header is not a PEM certificate chain");
+        }
+        if (members.size() > MAX_CHAIN_LENGTH) {
+            throw new IllegalArgumentException("Client certificate chain has more than " + MAX_CHAIN_LENGTH
+                    + " certificates");
+        }
+        return members.stream().map(ClientCertificateReader::pemCertificate).toList();
+    }
+
+    private static String percentDecodedPem(String header) {
+        ByteArrayOutputStream decoded = new ByteArrayOutputStream(header.length());
+        int index = 0;
+        while (index < header.length()) {
+            char current = header.charAt(index);
+            if (current == '%') {
+                decoded.write(escapedByte(header, index));
+                index += 3;
+            } else {
+                if (current > 0x7F) {
+                    throw notPercentEncoded();
+                }
+                decoded.write(current);
+                index++;
+            }
+        }
+        return decoded.toString(StandardCharsets.US_ASCII);
+    }
+
+    private static int escapedByte(String header, int index) {
+        if (index + 2 >= header.length()) {
+            throw notPercentEncoded();
+        }
+        int high = Character.digit(header.charAt(index + 1), 16);
+        int low = Character.digit(header.charAt(index + 2), 16);
+        if (high < 0 || low < 0) {
+            throw notPercentEncoded();
+        }
+        return high * 16 + low;
+    }
+
+    private static IllegalArgumentException notPercentEncoded() {
+        return new IllegalArgumentException("Client certificate header is not percent-encoded");
+    }
+
     private static X509Certificate certificate(String byteSequence) {
         if (byteSequence.length() < 2 || byteSequence.charAt(0) != ':'
                 || byteSequence.charAt(byteSequence.length() - 1) != ':') {
@@ -70,6 +145,20 @@ public class ClientCertificateReader {
         } catch (IllegalArgumentException _) {
             throw new IllegalArgumentException("Client certificate header member is not base64");
         }
+        return x509(der);
+    }
+
+    private static X509Certificate pemCertificate(String base64) {
+        byte[] der;
+        try {
+            der = Base64.getDecoder().decode(WHITESPACE.matcher(base64).replaceAll(""));
+        } catch (IllegalArgumentException _) {
+            throw new IllegalArgumentException("Client certificate header member is not base64");
+        }
+        return x509(der);
+    }
+
+    private static X509Certificate x509(byte[] der) {
         try {
             return (X509Certificate) CertificateFactory.getInstance("X.509")
                     .generateCertificate(new ByteArrayInputStream(der));

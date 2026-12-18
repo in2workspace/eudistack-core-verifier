@@ -19,6 +19,7 @@ public class CertificateLoginFilter extends OncePerRequestFilter {
 
     public static final String CLIENT_CERT_HEADER = "Client-Cert";
     public static final String CLIENT_CERT_CHAIN_HEADER = "Client-Cert-Chain";
+    public static final String ALB_CLIENT_CERT_HEADER = "X-Amzn-Mtls-Clientcert";
     public static final String CERTIFICATE_LOGIN_PATH = "/api/login/certificate";
 
     public static boolean isCertificateLogin(HttpServletRequest request) {
@@ -39,6 +40,7 @@ public class CertificateLoginFilter extends OncePerRequestFilter {
     }
 
     private static boolean carriesCertificate(HttpServletRequest request) {
-        return request.getHeader(CLIENT_CERT_HEADER) != null || request.getHeader(CLIENT_CERT_CHAIN_HEADER) != null;
+        return request.getHeader(CLIENT_CERT_HEADER) != null || request.getHeader(CLIENT_CERT_CHAIN_HEADER) != null
+                || request.getHeader(ALB_CLIENT_CERT_HEADER) != null;
     }
 }

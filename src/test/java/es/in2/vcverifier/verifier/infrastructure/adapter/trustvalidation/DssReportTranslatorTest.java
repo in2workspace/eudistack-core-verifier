@@ -2,6 +2,7 @@ package es.in2.vcverifier.verifier.infrastructure.adapter.trustvalidation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
@@ -141,6 +142,30 @@ class DssReportTranslatorTest {
     void reportWithoutCertificate_isUnavailable() {
         assertThat(translate(MAPPER.createObjectNode()))
                 .isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
+    }
+
+    @Test
+    void trustServiceProviders_areTheRegistrationIdsOfTheTrustAnchorsOfTheChain() {
+        ObjectNode reports = report("PASSED", null, "Cert for unknown type");
+        ArrayNode chain = ((ObjectNode) reports.path("simpleCertificateReport").path("Certificate")).putArray("ChainItem");
+        chain.addObject().putNull("trustAnchor");
+        ArrayNode anchors = chain.addObject().putArray("trustAnchor");
+        anchors.addObject().put("trustServiceProviderRegistrationId", "VATES-S2816015H");
+        anchors.addObject().put("trustServiceProviderRegistrationId", "VATES-S2816015H");
+        anchors.addObject().put("trustServiceProviderRegistrationId", " ");
+
+        assertThat(DssReportTranslator.trustServiceProviders(reports)).containsExactly("VATES-S2816015H");
+    }
+
+    @Test
+    void trustServiceProviders_withoutChain_areNone() {
+        assertThat(DssReportTranslator.trustServiceProviders(report("PASSED", null, "Cert for unknown type"))).isEmpty();
+    }
+
+    @Test
+    void passed_isTrueOnlyForThePassedIndication() {
+        assertThat(DssReportTranslator.passed(report("PASSED", null, "Cert for unknown type"))).isTrue();
+        assertThat(DssReportTranslator.passed(report("FAILED", null, "N/A"))).isFalse();
     }
 
     private static CertificateTrust translate(JsonNode reports) {
