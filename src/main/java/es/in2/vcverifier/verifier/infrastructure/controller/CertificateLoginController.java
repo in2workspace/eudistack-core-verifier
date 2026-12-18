@@ -23,6 +23,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collections;
@@ -66,12 +67,27 @@ public class CertificateLoginController {
     @PostMapping(path = "/certificate",
             produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
     public ResponseEntity<Object> certificate(@RequestBody CertificateLoginRequest body, HttpServletRequest request) {
-        if (body.state() == null || body.state().isBlank()) {
+        return login(body.state(), request);
+    }
+
+    @Operation(summary = "Authenticate the person with the client certificate of the TLS connection, from a form",
+            description = "The same login as the JSON request, sent as a CORS simple request (tenant in the query, "
+                    + "state in the form) so the browser opens a single TLS connection and asks for the certificate once.")
+    @ApiResponse(responseCode = "200", description = "Login completed; the login screen goes to redirect_uri")
+    @PostMapping(path = "/certificate", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<Object> certificateForm(@RequestParam(name = STATE, required = false) String state,
+                                                  HttpServletRequest request) {
+        return login(state, request);
+    }
+
+    private ResponseEntity<Object> login(String state, HttpServletRequest request) {
+        if (state == null || state.isBlank()) {
             return LoginApiProblems.invalidRequest(HttpStatus.BAD_REQUEST, "The request body is not valid.", STATE,
                     request);
         }
         Outcome outcome = certificateLoginWorkflow.login(
-                body.state(),
+                state,
                 TenantDomainFilter.getCurrentTenant(request),
                 new ClientCertificateHeaders(
                         request.getHeader(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER),

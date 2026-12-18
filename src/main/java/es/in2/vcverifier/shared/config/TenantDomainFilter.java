@@ -45,6 +45,7 @@ import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
 public class TenantDomainFilter extends OncePerRequestFilter {
 
     public static final String TENANT_ATTRIBUTE = "tenantDomain";
+    public static final String TENANT_QUERY_PARAMETER = "tenant";
 
     private static final String MDC_TENANT_DOMAIN = "tenantDomain";
     private static final String TENANT_PATTERN = "^[a-zA-Z0-9_-]+$";
@@ -56,6 +57,9 @@ public class TenantDomainFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String tenant = extractTenantFromHeader(request);
+        if (tenant == null && CertificateLoginFilter.isCertificateLogin(request)) {
+            tenant = extractTenantFromQuery(request);
+        }
         if (tenant == null) {
             tenant = extractTenantFromHostname(request);
         }
@@ -83,6 +87,24 @@ public class TenantDomainFilter extends OncePerRequestFilter {
             log.debug("Verifier: Resolved tenant '{}' from {} header", tenant, X_TENANT_HEADER);
         }
         return tenant;
+    }
+
+    private String extractTenantFromQuery(HttpServletRequest request) {
+        String query = request.getQueryString();
+        if (query == null || query.isBlank()) {
+            return null;
+        }
+        for (String parameter : query.split("&")) {
+            if (parameter.startsWith(TENANT_QUERY_PARAMETER + "=")) {
+                String value = parameter.substring(TENANT_QUERY_PARAMETER.length() + 1);
+                String tenant = value.isBlank() ? null : validateTenant(value, TENANT_QUERY_PARAMETER + " query parameter");
+                if (tenant != null) {
+                    log.debug("Verifier: Resolved tenant '{}' from {} query parameter", tenant, TENANT_QUERY_PARAMETER);
+                }
+                return tenant;
+            }
+        }
+        return null;
     }
 
     private String extractTenantFromHostname(HttpServletRequest request) {

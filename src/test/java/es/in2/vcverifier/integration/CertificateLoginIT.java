@@ -7,6 +7,7 @@ import es.in2.vcverifier.integration.support.TestCertificates;
 import es.in2.vcverifier.integration.support.TestCertificates.Person;
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.config.CertificateLoginFilter;
+import es.in2.vcverifier.shared.config.TenantDomainFilter;
 import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
 import es.in2.vcverifier.verifier.domain.model.ClientData;
 import es.in2.vcverifier.verifier.domain.model.ExternalTrustedListYamlData;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -588,6 +590,54 @@ class CertificateLoginIT {
     }
 
     @Test
+    void formLoginWithTheTenantInTheQuery_completesTheLoginForTheLoginOrigin() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+
+        MvcResult result = formCertificateLogin(login.state(), TestCertificates.header(certificate), TENANT,
+                LOGIN_ORIGIN);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(objectMapper.readTree(result.getResponse().getContentAsString()).path("redirect_uri").asText())
+                .contains(COMPLETION_PATH);
+        assertThat(result.getResponse().getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isEqualTo(LOGIN_ORIGIN);
+        assertThat(result.getResponse().getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS)).isEqualTo("true");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://attacker.example.com", OTHER_LOGIN_ORIGIN})
+    void formLoginFromAnotherOrigin_isRefusedWithoutCallingTheTrustValidation(String origin) throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+        int callsBefore = DSS.calls();
+
+        MvcResult result = formCertificateLogin(login.state(), TestCertificates.header(certificate), TENANT, origin);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(403);
+        assertThat(result.getResponse().getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isNull();
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
+    void formLoginOfAnotherTenant_isNotFoundWithoutCallingTheTrustValidation() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+        int callsBefore = DSS.calls();
+
+        assertRejected(formCertificateLogin(login.state(), TestCertificates.header(certificate), "kpmg",
+                OTHER_LOGIN_ORIGIN), 404, "login_not_found");
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
+    void formLoginWithoutState_isAnInvalidRequestProblem() throws Exception {
+        int callsBefore = DSS.calls();
+
+        assertRejected(formCertificateLogin(null, null, TENANT, LOGIN_ORIGIN), 400, "invalid_request");
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
     void loginMethods_followTheClientRegistration() throws Exception {
         Login selection = openLogin(CLIENT_ID, "openid " + DCQL_SCOPE, Map.of());
         Login walletOnly = openLogin(WALLET_CLIENT_ID, "openid " + DCQL_SCOPE, Map.of());
@@ -887,6 +937,22 @@ class CertificateLoginIT {
             request.header(CertificateLoginFilter.CLIENT_CERT_HEADER, certificateHeader);
         }
         headers.forEach(request::header);
+        return mockMvc.perform(request).andReturn();
+    }
+
+    private MvcResult formCertificateLogin(String state, String certificateHeader, String tenant, String origin)
+            throws Exception {
+        var request = post("/api/login/certificate")
+                .with(host(SECURE_HOST))
+                .queryParam(TenantDomainFilter.TENANT_QUERY_PARAMETER, tenant)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .header(HttpHeaders.ORIGIN, origin);
+        if (state != null) {
+            request.param("state", state);
+        }
+        if (certificateHeader != null) {
+            request.header(CertificateLoginFilter.CLIENT_CERT_HEADER, certificateHeader);
+        }
         return mockMvc.perform(request).andReturn();
     }
 
