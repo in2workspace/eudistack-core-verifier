@@ -57,7 +57,7 @@ public class TenantDomainFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String tenant = extractTenantFromHeader(request);
-        if (tenant == null && CertificateLoginFilter.isCertificateLogin(request)) {
+        if (CertificateLoginFilter.isCertificateLogin(request) && tenant == null) {
             tenant = extractTenantFromQuery(request);
         }
         if (tenant == null) {
