@@ -6,7 +6,6 @@ import com.sun.net.httpserver.HttpServer;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
-import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.NotifiedEidProperties;
@@ -118,7 +117,7 @@ class DssCertificateTrustValidationAdapterTest {
 
         CertificateTrust trust = adapter(Duration.ofSeconds(5)).validate(certificate, List.of(issuer), CertificateAddress.MAIN);
 
-        assertThat(trust).isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk"), CertificateKind.PERSONAL));
+        assertThat(trust).isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")));
         JsonNode request = MAPPER.readTree(receivedBody.get());
         assertThat(request.at("/certificate/encodedCertificate").asText())
                 .isEqualTo(Base64.getEncoder().encodeToString(certificate.getEncoded()));
@@ -134,7 +133,7 @@ class DssCertificateTrustValidationAdapterTest {
         responseBody = passed(qualification);
 
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of(), CertificateAddress.MAIN))
-                .isEqualTo(new CertificateTrust.Trusted(level, List.of(method), CertificateKind.ENTITY_LINKED));
+                .isEqualTo(new CertificateTrust.Trusted(level, List.of(method)));
     }
 
     @Test
@@ -268,7 +267,7 @@ class DssCertificateTrustValidationAdapterTest {
         responseBody = passedWithAnchor("Cert for unknown type", POLICE);
 
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, IDENTITY_CARD_AUTHENTICATION), List.of(), CertificateAddress.MAIN))
-                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("hwk"), CertificateKind.DNIE));
+                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("hwk")));
     }
 
     @Test
@@ -325,7 +324,7 @@ class DssCertificateTrustValidationAdapterTest {
         responseBody = passedWithAnchor("QC for eSig with QSCD", POLICE);
 
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(false, "2.16.724.1.2.2.2.3"), List.of(), CertificateAddress.MAIN))
-                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk"), CertificateKind.DNIE));
+                .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")));
     }
 
     private static String passedWithAnchor(String qualification, String provider) {

@@ -14,7 +14,6 @@ import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableException;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
 import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
-import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.model.audit.AuditedPerson;
@@ -35,8 +34,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_ESSENTIAL;
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_REQUESTED;
@@ -63,7 +60,7 @@ public class CertificateLoginWorkflow {
 
     public sealed interface Outcome {
 
-        record Completed(String redirectUri, String displayName, CertificateKind kind) implements Outcome {
+        record Completed(String redirectUri) implements Outcome {
         }
 
         record Rejected(CertificateLoginReason reason) implements Outcome {
@@ -99,7 +96,7 @@ public class CertificateLoginWorkflow {
         ClientCertificate certificate = clientCertificateReader.read(chain.getFirst());
         CertificateTrust trust = certificateTrustValidationPort.validate(chain.getFirst(), chain.subList(1, chain.size()),
                 address(headers));
-        if (!(trust instanceof CertificateTrust.Trusted(AssuranceLevel level, List<String> amr, CertificateKind kind))) {
+        if (!(trust instanceof CertificateTrust.Trusted(AssuranceLevel level, List<String> amr))) {
             return audited(tenant, correlationId, clientId, ((CertificateTrust.Rejected) trust).reason(), certificate);
         }
 
@@ -129,7 +126,7 @@ public class CertificateLoginWorkflow {
                     tenant, issued.get(), () -> subject, UUID.randomUUID().toString());
             log.info("event=certificate_login_completed clientId={} level={}",
                     sanitize(issued.get().clientId()), level.name());
-            return new Outcome.Completed(redirectUri, displayName(identity), kind);
+            return new Outcome.Completed(redirectUri);
         } catch (LoginCompletionUnavailableException _) {
             log.warn("event=certificate_login_completion_failed clientId={}", sanitize(issued.get().clientId()));
             return rejected(CertificateLoginReason.INTERNAL_ERROR);
@@ -139,13 +136,6 @@ public class CertificateLoginWorkflow {
     private static CertificateAddress address(ClientCertificateHeaders headers) {
         String albClientCert = headers.albClientCert();
         return albClientCert != null && !albClientCert.isBlank() ? CertificateAddress.COMPATIBLE : CertificateAddress.MAIN;
-    }
-
-    private static String displayName(CertificateIdentity identity) {
-        String name = Stream.of(identity.givenName(), identity.surname())
-                .filter(Objects::nonNull)
-                .collect(Collectors.joining(" "));
-        return name.isBlank() ? null : name;
     }
 
     private Optional<OAuth2AuthorizationRequest> openCertificateLogin(String state, String tenant) {

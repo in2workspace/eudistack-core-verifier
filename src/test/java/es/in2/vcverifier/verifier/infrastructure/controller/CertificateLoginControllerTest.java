@@ -5,7 +5,6 @@ import es.in2.vcverifier.shared.config.TenantDomainFilter;
 import es.in2.vcverifier.shared.crypto.ClientCertificateHeaders;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
-import es.in2.vcverifier.verifier.domain.model.CertificateKind;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,17 +45,16 @@ class CertificateLoginControllerTest {
     private CertificateLoginController controller;
 
     @Test
-    void certificate_completedLogin_returnsTheRedirectUriWithTheNameAndTheKindOfCertificate() {
-        when(workflow.login("s-1", "cgcom", HEADERS)).thenReturn(new Outcome.Completed("https://portal.example.com/cb?code=c",
-                "JOSE ANTONIO GARCIA FERNANDEZ", CertificateKind.ENTITY_LINKED));
+    void certificate_completedLogin_returnsTheRedirectUri() {
+        when(workflow.login("s-1", "cgcom", HEADERS))
+                .thenReturn(new Outcome.Completed("https://portal.example.com/cb?code=c"));
 
         ResponseEntity<Object> response = controller.certificate(
                 new CertificateLoginController.CertificateLoginRequest("s-1"), request());
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody())
-                .isEqualTo(new CertificateLoginController.CertificateLoginResponse("https://portal.example.com/cb?code=c",
-                        "JOSE ANTONIO GARCIA FERNANDEZ", "entity_linked"));
+                .isEqualTo(new CertificateLoginController.CertificateLoginResponse("https://portal.example.com/cb?code=c"));
         verify(workflow).login("s-1", "cgcom", HEADERS);
     }
 

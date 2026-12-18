@@ -21,7 +21,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -306,9 +305,8 @@ class CertificateLoginIT {
     }
 
     @ParameterizedTest
-    @CsvSource({"false, personal", "true, entity_linked"})
-    void completedLogin_returnsTheNameAndTheKindOfCertificateWithoutTheNumber(boolean corporate, String kind)
-            throws Exception {
+    @ValueSource(booleans = {false, true})
+    void completedLogin_returnsOnlyTheRedirectUri(boolean corporate) throws Exception {
         X509Certificate certificate = DSS.answer(corporate
                 ? TestCertificates.corporate(PERSON, "VATES-Q0000000J")
                 : TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
@@ -317,9 +315,7 @@ class CertificateLoginIT {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        assertThat(body.path("display_name").asText()).isEqualTo("JOSE ANTONIO GARCIA FERNANDEZ");
-        assertThat(body.path("certificate_kind").asText()).isEqualTo(kind);
-        assertThat(body.toString()).doesNotContain(PERSON.number(), "VATES-Q0000000J");
+        assertThat(body.fieldNames()).toIterable().containsExactly("redirect_uri");
     }
 
     @Test
@@ -332,8 +328,6 @@ class CertificateLoginIT {
         JsonNode idToken = loginAndExchange(certificate, "openid profile");
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
-        assertThat(objectMapper.readTree(result.getResponse().getContentAsString()).path("certificate_kind").asText())
-                .isEqualTo("dnie");
         assertThat(idToken.path("acr").asText()).isEqualTo(SUBSTANTIAL);
         assertThat(idToken.path("amr")).hasToString("[\"hwk\"]");
     }

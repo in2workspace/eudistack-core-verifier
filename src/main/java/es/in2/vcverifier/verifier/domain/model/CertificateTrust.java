@@ -7,20 +7,11 @@ import java.util.Objects;
 
 public sealed interface CertificateTrust {
 
-    record Trusted(AssuranceLevel level, List<String> amr, CertificateKind kind) implements CertificateTrust {
+    record Trusted(AssuranceLevel level, List<String> amr) implements CertificateTrust {
 
         public Trusted {
             Objects.requireNonNull(level, "level");
-            Objects.requireNonNull(kind, "kind");
             amr = List.copyOf(amr);
-        }
-
-        public Trusted(AssuranceLevel level, List<String> amr) {
-            this(level, amr, CertificateKind.PERSONAL);
-        }
-
-        public Trusted withKind(CertificateKind newKind) {
-            return new Trusted(level, amr, newKind);
         }
     }
 
