@@ -20,7 +20,6 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZATION_REQUEST_ENDPOINT;
@@ -153,7 +152,9 @@ public class AuthorizationRequestBuildWorkflow {
 
     private String buildJwtPayload(String scope, String state, String nonce, DcqlQuery dcqlQuery, RegisteredClient registeredClient) {
         Instant issueTime = Instant.now();
-        Instant expirationTime = issueTime.plus(5, ChronoUnit.MINUTES);
+        // Lives as long as the login and as the cached request object (CacheStoreConfig): a request is always
+        // built after its login started, so it never expires while the login is still open.
+        Instant expirationTime = issueTime.plusSeconds(backendConfig.getLoginTimeoutSeconds());
 
         String clientId = cryptoComponent.getClientId();
         log.info("RegisteredClient: " + registeredClient);

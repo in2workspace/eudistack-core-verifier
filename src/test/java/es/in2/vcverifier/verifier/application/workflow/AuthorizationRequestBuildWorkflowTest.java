@@ -120,6 +120,23 @@ class AuthorizationRequestBuildWorkflowTest {
     }
 
     @Test
+    @DisplayName("the request object expires with the configured login timeout, not after a fixed 5 minutes")
+    void buildAuthorizationRequest_expiresWithTheLoginTimeout() throws Exception {
+        when(dcqlProfileResolver.resolve("openid learcredential")).thenReturn(new DcqlQuery(List.of()));
+        when(cryptoComponent.getClientId()).thenReturn("did:key:z6Mk...");
+        when(backendConfig.getUrl()).thenReturn("https://verifier.example.com");
+        when(backendConfig.getLoginTimeoutSeconds()).thenReturn(600L);
+        when(jwtService.issueJWTwithOI4VPType(anyString())).thenReturn("signed-jwt-content");
+
+        workflow.buildAuthorizationRequest(createDummyClient("My Client"), "openid learcredential", "state-123", null);
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(jwtService).issueJWTwithOI4VPType(payload.capture());
+        JsonNode claims = objectMapper.readTree(payload.getValue());
+        assertThat(claims.get("exp").asLong() - claims.get("iat").asLong()).isEqualTo(600L);
+    }
+
+    @Test
     @DisplayName("buildAuthorizationRequest() delegates scope resolution to DcqlProfileResolver")
     void buildAuthorizationRequest_delegatesScopeResolution() {
         DcqlQuery dcqlQuery = new DcqlQuery(List.of(
