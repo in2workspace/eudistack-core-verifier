@@ -121,9 +121,10 @@ public class Oid4vpController {
         // The answer is classified once and each kind has its own handler, which consumes the login: what the
         // wallet sends never decides whether the login is processed, only how.
         return switch (WalletAnswer.of(vpToken, walletError, sameDeviceRequest)) {
-            case WalletAnswer.Presentation presentation ->
-                    presentationResponse(loginState, presentation.vpToken(), sameDeviceRequest, tenant, correlationId);
-            case WalletAnswer.WalletError error -> walletErrorResponse(loginState, error.code(), tenant, correlationId);
+            case WalletAnswer.Presentation(String presentedToken) ->
+                    presentationResponse(loginState, presentedToken, sameDeviceRequest, tenant, correlationId);
+            case WalletAnswer.WalletError(String errorCode) ->
+                    walletErrorResponse(loginState, errorCode, tenant, correlationId);
             case WalletAnswer.Invalid _ -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vp_token is required");
         };
     }
