@@ -6,16 +6,24 @@ import com.sun.net.httpserver.HttpServer;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
+import es.in2.vcverifier.verifier.infrastructure.config.CertificatePolicyProperties;
 import es.in2.vcverifier.verifier.infrastructure.config.TrustValidationProperties;
+import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.DERUTF8String;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
 import org.bouncycastle.asn1.x500.style.BCStyle;
+import org.bouncycastle.asn1.x509.CertificatePolicies;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.PolicyInformation;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
@@ -28,6 +36,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
@@ -41,11 +50,11 @@ class DssCertificateTrustValidationAdapterTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Instant NOW = Instant.parse("2026-10-22T12:00:00Z");
-    private static final String PASSED_WITH_QSCD = """
-            {"simpleCertificateReport":{"Certificate":{"Indication":"PASSED","SubIndication":null,
-            "qualificationAtValidation":"QC for eSig with QSCD"}},
-            "diagnosticData":{"TrustedList":[{"LastLoading":"2026-10-22T11:00:00Z"}]}}
-            """;
+    private static final String PASSED_WITH_QSCD = passed("QC for eSig with QSCD");
+    private static final String CORPORATE = "1.3.6.1.4.1.13177.10.1.2.2";
+    private static final String SPANISH_REPRESENTATIVE = "2.16.724.1.3.5.8";
+    private static final CertificatePolicyProperties LISTS = new CertificatePolicyProperties(
+            List.of(SPANISH_REPRESENTATIVE), List.of("1.3.6.1.4.1.13177.10.1.2"));
 
     private HttpServer server;
     private final AtomicReference<String> receivedBody = new AtomicReference<>();
@@ -110,10 +119,70 @@ class DssCertificateTrustValidationAdapterTest {
         assertThat(request.path("tokenExtractionStrategy").asText()).isEqualTo("NONE");
     }
 
+    @ParameterizedTest
+    @CsvSource({"QC for eSig with QSCD, HIGH, hwk", "QC for eSig, SUBSTANTIAL, swk"})
+    void validate_entityLinkedSignatureWithAnAcceptedPolicy_isTrustedWithItsLevel(
+            String qualification, AssuranceLevel level, String method) throws Exception {
+        responseBody = passed(qualification);
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of()))
+                .isEqualTo(new CertificateTrust.Trusted(level, List.of(method)));
+    }
+
     @Test
-    void validate_certificateWithOrganizationIdentifier_isNotANaturalPerson() throws Exception {
+    void validate_representativePolicy_isRejectedAsRepresentative() throws Exception {
+        responseBody = passed("QC for eSig");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, SPANISH_REPRESENTATIVE), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
+    }
+
+    @Test
+    void validate_entityLinkedWithoutAnAcceptedPolicy_isRejectedAsRepresentative() throws Exception {
+        responseBody = passed("QC for eSig");
+
         assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
+    }
+
+    @Test
+    void validate_entityLinkedWithMalformedPolicies_isRejectedAsRepresentative() throws Exception {
+        responseBody = passed("QC for eSig");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
+    }
+
+    @Test
+    void validate_personWithMalformedPolicies_isRejectedAsRepresentative() throws Exception {
+        responseBody = passed("QC for eSig");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(false), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REPRESENTATIVE));
+    }
+
+    @Test
+    void validate_sealWithMalformedPolicies_isNotANaturalPerson() throws Exception {
+        responseBody = passed("QC for eSeal");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificateWithMalformedPolicies(true), List.of()))
                 .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
+    }
+
+    @Test
+    void validate_sealWithOrganizationIdentifier_isNotANaturalPerson() throws Exception {
+        responseBody = passed("QC for eSeal with QSCD");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, SPANISH_REPRESENTATIVE), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
+    }
+
+    @Test
+    void validate_notQualifiedWithAnAcceptedPolicy_isNotQualified() throws Exception {
+        responseBody = passed("N/A");
+
+        assertThat(adapter(Duration.ofSeconds(5)).validate(certificate(true, CORPORATE), List.of()))
+                .isEqualTo(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
     }
 
     @Test
@@ -172,7 +241,7 @@ class DssCertificateTrustValidationAdapterTest {
     @Test
     void validate_withoutConfiguredUrl_isUnavailableWithoutCallingTheService() throws Exception {
         DssCertificateTrustValidationAdapter adapter = new DssCertificateTrustValidationAdapter(
-                HttpClient.newHttpClient(), MAPPER, new TrustValidationProperties(" ", null, null),
+                HttpClient.newHttpClient(), MAPPER, new TrustValidationProperties(" ", null, null), LISTS,
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
         assertThat(adapter.validate(certificate(false), List.of()))
@@ -183,10 +252,34 @@ class DssCertificateTrustValidationAdapterTest {
     private DssCertificateTrustValidationAdapter adapter(Duration timeout) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/dss/";
         return new DssCertificateTrustValidationAdapter(HttpClient.newHttpClient(), MAPPER,
-                new TrustValidationProperties(url, timeout, null), Clock.fixed(NOW, ZoneOffset.UTC));
+                new TrustValidationProperties(url, timeout, null), LISTS, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
-    private static X509Certificate certificate(boolean withOrganizationIdentifier) throws Exception {
+    private static String passed(String qualification) {
+        return """
+                {"simpleCertificateReport":{"Certificate":{"Indication":"PASSED","SubIndication":null,
+                "qualificationAtValidation":"%s"}},
+                "diagnosticData":{"TrustedList":[{"LastLoading":"2026-10-22T11:00:00Z"}]}}
+                """.formatted(qualification);
+    }
+
+    private static X509Certificate certificate(boolean withOrganizationIdentifier, String... policies)
+            throws Exception {
+        if (policies.length == 0) {
+            return certificate(withOrganizationIdentifier, (ASN1Encodable) null);
+        }
+        return certificate(withOrganizationIdentifier, new CertificatePolicies(Arrays.stream(policies)
+                .map(policy -> new PolicyInformation(new ASN1ObjectIdentifier(policy)))
+                .toArray(PolicyInformation[]::new)));
+    }
+
+    private static X509Certificate certificateWithMalformedPolicies(boolean withOrganizationIdentifier)
+            throws Exception {
+        return certificate(withOrganizationIdentifier, new DERUTF8String("not a list of policies"));
+    }
+
+    private static X509Certificate certificate(boolean withOrganizationIdentifier, ASN1Encodable policies)
+            throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(256);
         KeyPair keyPair = generator.generateKeyPair();
@@ -196,9 +289,13 @@ class DssCertificateTrustValidationAdapterTest {
         if (withOrganizationIdentifier) {
             subject.addRDN(new ASN1ObjectIdentifier("2.5.4.97"), "VATES-A15456585");
         }
-        return new JcaX509CertificateConverter().getCertificate(new JcaX509v3CertificateBuilder(
+        JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
                 subject.build(), BigInteger.ONE, Date.from(NOW.minusSeconds(3600)), Date.from(NOW.plusSeconds(3600)),
-                subject.build(), keyPair.getPublic())
-                .build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate())));
+                subject.build(), keyPair.getPublic());
+        if (policies != null) {
+            builder.addExtension(Extension.certificatePolicies, false, policies);
+        }
+        return new JcaX509CertificateConverter().getCertificate(
+                builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate())));
     }
 }

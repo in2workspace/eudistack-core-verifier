@@ -6,6 +6,7 @@ public enum CertificateLoginReason {
     LOGIN_NOT_FOUND("LoginNotFound"),
     LEVEL_NOT_MET("LevelNotMet"),
     CERTIFICATE_NOT_NATURAL_PERSON("CertificateNotNaturalPerson"),
+    CERTIFICATE_REPRESENTATIVE("CertificateRepresentative"),
     CERTIFICATE_NOT_QUALIFIED("CertificateNotQualified"),
     CERTIFICATE_REVOKED("CertificateRevoked"),
     CERTIFICATE_EXPIRED("CertificateExpired"),

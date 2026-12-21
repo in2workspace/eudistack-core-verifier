@@ -61,6 +61,7 @@ class CertificateLoginControllerTest {
             "VALIDATION_UNAVAILABLE, 503, trust_validation_unavailable, Trust validation unavailable",
             "LEVEL_NOT_MET, 403, level_not_met, Level not met",
             "CERTIFICATE_NOT_NATURAL_PERSON, 403, certificate_not_natural_person, Certificate not accepted",
+            "CERTIFICATE_REPRESENTATIVE, 403, certificate_representative, Certificate not accepted",
             "CERTIFICATE_NOT_QUALIFIED, 403, certificate_not_qualified, Certificate not accepted",
             "CERTIFICATE_REVOKED, 403, certificate_revoked, Certificate not accepted",
             "CERTIFICATE_EXPIRED, 403, certificate_expired, Certificate not accepted",

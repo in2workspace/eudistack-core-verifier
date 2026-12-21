@@ -24,40 +24,34 @@ class DssReportTranslatorTest {
 
     @Test
     void passed_qualifiedSignatureWithQscd_isHighWithHardwareKey() {
-        assertThat(translate(report("PASSED", null, "QC for eSig with QSCD"), false))
+        assertThat(translate(report("PASSED", null, "QC for eSig with QSCD")))
                 .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")));
     }
 
     @Test
     void passed_qualifiedSignatureWithoutQscd_isSubstantialWithSoftwareKey() {
-        assertThat(translate(report("PASSED", null, "QC for eSig"), false))
+        assertThat(translate(report("PASSED", null, "QC for eSig")))
                 .isEqualTo(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("swk")));
-    }
-
-    @Test
-    void passed_qualifiedSignatureWithOrganizationIdentifier_isNotANaturalPerson() {
-        assertThat(translate(report("PASSED", null, "QC for eSig with QSCD"), true))
-                .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
     }
 
     @ParameterizedTest
     @CsvSource({"QC for eSeal with QSCD", "QC for eSeal"})
     void passed_qualifiedSeal_isNotANaturalPerson(String qualification) {
-        assertThat(translate(report("PASSED", null, qualification), false))
+        assertThat(translate(report("PASSED", null, qualification)))
                 .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_NATURAL_PERSON));
     }
 
     @ParameterizedTest
     @CsvSource({"QC for WSA", "Cert for eSig", "N/A", "''"})
     void passed_withoutQualifiedSignature_isNotQualified(String qualification) {
-        assertThat(translate(report("PASSED", null, qualification), false))
+        assertThat(translate(report("PASSED", null, qualification)))
                 .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
     }
 
     @ParameterizedTest
     @CsvSource({"INDETERMINATE, REVOKED_NO_POE", "INDETERMINATE, REVOKED_CA_NO_POE", "FAILED, REVOKED"})
     void revocation_isRevoked(String indication, String subIndication) {
-        assertThat(translate(report(indication, subIndication, "QC for eSig with QSCD"), false))
+        assertThat(translate(report(indication, subIndication, "QC for eSig with QSCD")))
                 .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
     }
 
@@ -69,26 +63,26 @@ class DssReportTranslatorTest {
             "INDETERMINATE, OUT_OF_BOUNDS_NOT_REVOKED"
     })
     void expiryOrFutureStart_isExpired(String indication, String subIndication) {
-        assertThat(translate(report(indication, subIndication, "QC for eSig with QSCD"), false))
+        assertThat(translate(report(indication, subIndication, "QC for eSig with QSCD")))
                 .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_EXPIRED));
     }
 
     @Test
     void failed_forAnotherReason_isNotQualified() {
-        assertThat(translate(report("FAILED", "CHAIN_CONSTRAINTS_FAILURE", "QC for eSig with QSCD"), false))
+        assertThat(translate(report("FAILED", "CHAIN_CONSTRAINTS_FAILURE", "QC for eSig with QSCD")))
                 .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
     }
 
     @Test
     void indeterminate_chainReachingNoTrustedList_isNotQualified() {
-        assertThat(translate(report("INDETERMINATE", "NO_CERTIFICATE_CHAIN_FOUND", "N/A"), false))
+        assertThat(translate(report("INDETERMINATE", "NO_CERTIFICATE_CHAIN_FOUND", "N/A")))
                 .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
     }
 
     @ParameterizedTest
     @CsvSource({"CERTIFICATE_CHAIN_GENERAL_FAILURE", "TRY_LATER", "''"})
     void indeterminate_forAnotherReason_isUnavailable(String subIndication) {
-        assertThat(translate(report("INDETERMINATE", subIndication, "QC for eSig with QSCD"), false))
+        assertThat(translate(report("INDETERMINATE", subIndication, "QC for eSig with QSCD")))
                 .isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
@@ -99,7 +93,7 @@ class DssReportTranslatorTest {
                 .add(MAPPER.createObjectNode().put("LastLoading", "2026-10-22T10:00:00Z"))
                 .add(MAPPER.createObjectNode().put("LastLoading", "2026-10-21T11:59:00Z"));
 
-        assertThat(translate(reports, false)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
+        assertThat(translate(reports)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
     @Test
@@ -108,7 +102,7 @@ class DssReportTranslatorTest {
         reports.putObject("diagnosticData").putArray("TrustedList")
                 .add(MAPPER.createObjectNode().put("LastLoading", "2026-10-21T12:30:00Z"));
 
-        assertThat(translate(reports, false)).isInstanceOf(CertificateTrust.Trusted.class);
+        assertThat(translate(reports)).isInstanceOf(CertificateTrust.Trusted.class);
     }
 
     @Test
@@ -116,7 +110,7 @@ class DssReportTranslatorTest {
         ObjectNode reports = report("PASSED", null, "QC for eSig with QSCD");
         reports.putObject("diagnosticData").putArray("TrustedList").add(MAPPER.createObjectNode());
 
-        assertThat(translate(reports, false)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
+        assertThat(translate(reports)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
     @Test
@@ -124,7 +118,7 @@ class DssReportTranslatorTest {
         ObjectNode reports = report("PASSED", null, "QC for eSig with QSCD");
         reports.remove("diagnosticData");
 
-        assertThat(translate(reports, false)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
+        assertThat(translate(reports)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
     @Test
@@ -132,7 +126,7 @@ class DssReportTranslatorTest {
         ObjectNode reports = report("PASSED", null, "QC for eSig with QSCD");
         reports.putObject("diagnosticData").putArray("TrustedList");
 
-        assertThat(translate(reports, false)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
+        assertThat(translate(reports)).isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
     @Test
@@ -140,17 +134,17 @@ class DssReportTranslatorTest {
         ObjectNode reports = report("INDETERMINATE", "NO_CERTIFICATE_CHAIN_FOUND", null);
         reports.remove("diagnosticData");
 
-        assertThat(translate(reports, false)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+        assertThat(translate(reports)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
     }
 
     @Test
     void reportWithoutCertificate_isUnavailable() {
-        assertThat(translate(MAPPER.createObjectNode(), false))
+        assertThat(translate(MAPPER.createObjectNode()))
                 .isEqualTo(rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
     }
 
-    private static CertificateTrust translate(JsonNode reports, boolean organizationIdentifier) {
-        return DssReportTranslator.translate(reports, organizationIdentifier, NOW, MAX_LIST_AGE);
+    private static CertificateTrust translate(JsonNode reports) {
+        return DssReportTranslator.translate(reports, NOW, MAX_LIST_AGE);
     }
 
     private static ObjectNode report(String indication, String subIndication, String qualification) {
