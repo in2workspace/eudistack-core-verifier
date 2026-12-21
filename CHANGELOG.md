@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (EUD-414, version 3.7.1)
+
+- **DNIe login through `secure-d`** (ALB, TLS 1.2 only): the certificate is also read from `X-Amzn-Mtls-Clientcert` (percent-encoded PEM chain, leaf first, 4 certificates at most). Outside `/api/login/certificate` it gets 403; together with `Client-Cert`, `certificate_missing` (401). **Before deploying**: CloudFront of `secure.*` must remove `x-amzn-mtls-*` and the WAF of `secure-d` must block the certificate headers sent by the client.
+- **Notified eID schemes**: new setting `verifier.certificate-login.notified-eid` (`name`, `policies`, `tsp-id`, `level`, `amr`). A `PASSED` certificate without qualification logs in when its trust service provider and a policy (by branch) match a scheme; with `organizationIdentifier` it is `certificate_not_natural_person`. Default: the DNIe (`VATES-S2816015H`, `2.16.724.1.2.2.2.4`, substantial, `hwk`). A malformed OID or `tsp-id` stops the startup.
+- **`certificate_address`** (`main` or `compatible`) in the `trust_validation_done` log.
+- **Certificate login as a form**: `POST /api/login/certificate` also takes `state` form-urlencoded, with the tenant in `?tenant=` when `X-Tenant` is missing. No CORS preflight, so the browser asks for the certificate once. The JSON request still works.
+
 ### Fixed (EUD-402)
 
 - **Corporate, professional body and public employee certificates can log in; representative certificates cannot**: a certificate with `organizationIdentifier` is no longer refused as `certificate_not_natural_person`. Seals are still told apart by the DSS qualification. A `QC for eSig` certificate is rejected as `certificate_representative` (403) when one of its `certificatePolicies` is a representative policy, or when it carries `organizationIdentifier` without an accepted entity-linked policy. Level, identity and tokens do not change.

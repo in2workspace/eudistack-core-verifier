@@ -8,6 +8,7 @@ import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -30,7 +31,7 @@ final class DssReportTranslator {
     }
 
     static CertificateTrust translate(JsonNode reports, Instant now, Duration maxListAge) {
-        JsonNode certificate = reports.path("simpleCertificateReport").path("Certificate");
+        JsonNode certificate = simpleCertificate(reports);
         if (certificate.isMissingNode() || certificate.isNull()) {
             return rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
         }
@@ -57,6 +58,27 @@ final class DssReportTranslator {
                     : CertificateLoginReason.VALIDATION_UNAVAILABLE);
             default -> rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE);
         };
+    }
+
+    static boolean passed(JsonNode reports) {
+        return PASSED.equals(text(simpleCertificate(reports).path("Indication")));
+    }
+
+    static Set<String> trustServiceProviders(JsonNode reports) {
+        Set<String> providers = new LinkedHashSet<>();
+        for (JsonNode chainItem : simpleCertificate(reports).path("ChainItem")) {
+            for (JsonNode anchor : chainItem.path("trustAnchor")) {
+                String provider = text(anchor.path("trustServiceProviderRegistrationId"));
+                if (!provider.isBlank()) {
+                    providers.add(provider);
+                }
+            }
+        }
+        return providers;
+    }
+
+    private static JsonNode simpleCertificate(JsonNode reports) {
+        return reports.path("simpleCertificateReport").path("Certificate");
     }
 
     private static CertificateTrust fromQualification(String qualification) {

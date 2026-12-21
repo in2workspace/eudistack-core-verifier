@@ -7,6 +7,7 @@ import es.in2.vcverifier.integration.support.TestCertificates;
 import es.in2.vcverifier.integration.support.TestCertificates.Person;
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.config.CertificateLoginFilter;
+import es.in2.vcverifier.shared.config.TenantDomainFilter;
 import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
 import es.in2.vcverifier.verifier.domain.model.ClientData;
 import es.in2.vcverifier.verifier.domain.model.ExternalTrustedListYamlData;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -183,6 +186,55 @@ class CertificateLoginIT {
     }
 
     @Test
+    void loadBalancerCertificateWithItsChain_logsInAndSendsTheChainToTheTrustValidation() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, true), DssStub.QC_WITH_QSCD);
+        X509Certificate intermediate = TestCertificates.selfSigned(PERSON);
+        Login login = openLogin("openid");
+
+        MvcResult result = certificateLogin(login.state(), null, TENANT, LOGIN_ORIGIN,
+                Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(certificate, intermediate)));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(DSS.lastChain()).containsExactly(TestCertificates.base64(intermediate));
+    }
+
+    @Test
+    void certificateHeadersOfBothEntries_areRejectedAsMissingWithoutValidation() throws Exception {
+        X509Certificate albCertificate = DSS.answer(TestCertificates.naturalPerson(PERSON, true), DssStub.QC_WITH_QSCD);
+        X509Certificate clientCertCertificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+        int callsBefore = DSS.calls();
+
+        assertRejected(certificateLogin(login.state(), TestCertificates.header(clientCertCertificate), TENANT, LOGIN_ORIGIN,
+                        Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(albCertificate))),
+                401, "certificate_missing");
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void trustValidationLog_tellsTheAddressTheCertificateCameThrough(CapturedOutput output) throws Exception {
+        X509Certificate main = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        X509Certificate compatible = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+
+        certificateLogin(openLogin("openid"), TestCertificates.header(main));
+        assertThat(output.getAll()).contains("event=trust_validation_done certificate_address=main ");
+
+        certificateLogin(openLogin("openid").state(), null, TENANT, LOGIN_ORIGIN,
+                Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(compatible)));
+        assertThat(output.getAll()).contains("event=trust_validation_done certificate_address=compatible ");
+    }
+
+    @Test
+    void unreadableLoadBalancerCertificate_isRejectedAsMissing() throws Exception {
+        Login login = openLogin("openid");
+
+        assertRejected(certificateLogin(login.state(), null, TENANT, LOGIN_ORIGIN,
+                        Map.of(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, "not-a-certificate")),
+                401, "certificate_missing");
+    }
+
+    @Test
     void unreadableCertificate_isRejectedAsMissing() throws Exception {
         assertRejected(certificateLogin(openLogin("openid"), ":not-a-certificate:"), 401, "certificate_missing");
     }
@@ -250,6 +302,61 @@ class CertificateLoginIT {
             assertThat(corporateToken.path(claim)).as(claim).isEqualTo(personalToken.path(claim));
         }
         assertThat(corporateToken.toString()).doesNotContain("VATES-Q0000000J", "ENTIDAD DE PRUEBAS");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void completedLogin_returnsOnlyTheRedirectUri(boolean corporate) throws Exception {
+        X509Certificate certificate = DSS.answer(corporate
+                ? TestCertificates.corporate(PERSON, "VATES-Q0000000J")
+                : TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+
+        MvcResult result = certificateLogin(openLogin("openid"), TestCertificates.header(certificate));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
+        assertThat(body.fieldNames()).toIterable().containsExactly("redirect_uri");
+    }
+
+    @Test
+    void identityCardAuthenticationCertificate_logsInWithSubstantialLevelAndHardwareKey() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.identityCardAuthentication(PERSON),
+                DssStub.UNQUALIFIED_FROM_THE_POLICE);
+        Login login = openLogin("openid");
+
+        MvcResult result = certificateLogin(login, TestCertificates.header(certificate));
+        JsonNode idToken = loginAndExchange(certificate, "openid profile");
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(idToken.path("acr").asText()).isEqualTo(SUBSTANTIAL);
+        assertThat(idToken.path("amr")).hasToString("[\"hwk\"]");
+    }
+
+    @Test
+    void identityCardAuthenticationPolicyOfAnotherProvider_isRejectedAsNotQualified() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.identityCardAuthentication(PERSON),
+                DssStub.UNQUALIFIED_FROM_ANOTHER_PROVIDER);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_not_qualified");
+    }
+
+    @Test
+    void certificateOfThePoliceWithAnotherPolicy_isRejectedAsNotQualified() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false),
+                DssStub.UNQUALIFIED_FROM_THE_POLICE);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_not_qualified");
+    }
+
+    @Test
+    void identityCardAuthenticationPolicyWithAnEntity_isRejectedAsNotANaturalPerson() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.entityLinked(PERSON, "VATES-Q0000000J",
+                TestCertificates.IDENTITY_CARD_AUTHENTICATION_POLICY), DssStub.UNQUALIFIED_FROM_THE_POLICE);
+
+        assertRejected(certificateLogin(openLogin("openid"), TestCertificates.header(certificate)),
+                403, "certificate_not_natural_person");
     }
 
     @Test
@@ -427,6 +534,8 @@ class CertificateLoginIT {
                 .header(CertificateLoginFilter.CLIENT_CERT_HEADER, header));
         assertForbidden(post("/oidc/token").with(host(SECURE_HOST))
                 .header(CertificateLoginFilter.CLIENT_CERT_HEADER, header));
+        assertForbidden(post("/oidc/token").with(host(SECURE_HOST))
+                .header(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, TestCertificates.albHeader(certificate)));
         assertThat(DSS.calls()).isEqualTo(callsBefore);
     }
 
@@ -471,6 +580,54 @@ class CertificateLoginIT {
 
         assertRejected(certificateLogin(login.state(), TestCertificates.header(certificate), "kpmg",
                 OTHER_LOGIN_ORIGIN, Map.of()), 404, "login_not_found");
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
+    void formLoginWithTheTenantInTheQuery_completesTheLoginForTheLoginOrigin() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+
+        MvcResult result = formCertificateLogin(login.state(), TestCertificates.header(certificate), TENANT,
+                LOGIN_ORIGIN);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(objectMapper.readTree(result.getResponse().getContentAsString()).path("redirect_uri").asText())
+                .contains(COMPLETION_PATH);
+        assertThat(result.getResponse().getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isEqualTo(LOGIN_ORIGIN);
+        assertThat(result.getResponse().getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS)).isEqualTo("true");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://attacker.example.com", OTHER_LOGIN_ORIGIN})
+    void formLoginFromAnotherOrigin_isRefusedWithoutCallingTheTrustValidation(String origin) throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+        int callsBefore = DSS.calls();
+
+        MvcResult result = formCertificateLogin(login.state(), TestCertificates.header(certificate), TENANT, origin);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(403);
+        assertThat(result.getResponse().getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isNull();
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
+    void formLoginOfAnotherTenant_isNotFoundWithoutCallingTheTrustValidation() throws Exception {
+        X509Certificate certificate = DSS.answer(TestCertificates.naturalPerson(PERSON, false), DssStub.QC);
+        Login login = openLogin("openid");
+        int callsBefore = DSS.calls();
+
+        assertRejected(formCertificateLogin(login.state(), TestCertificates.header(certificate), "kpmg",
+                OTHER_LOGIN_ORIGIN), 404, "login_not_found");
+        assertThat(DSS.calls()).isEqualTo(callsBefore);
+    }
+
+    @Test
+    void formLoginWithoutState_isAnInvalidRequestProblem() throws Exception {
+        int callsBefore = DSS.calls();
+
+        assertRejected(formCertificateLogin(null, null, TENANT, LOGIN_ORIGIN), 400, "invalid_request");
         assertThat(DSS.calls()).isEqualTo(callsBefore);
     }
 
@@ -774,6 +931,22 @@ class CertificateLoginIT {
             request.header(CertificateLoginFilter.CLIENT_CERT_HEADER, certificateHeader);
         }
         headers.forEach(request::header);
+        return mockMvc.perform(request).andReturn();
+    }
+
+    private MvcResult formCertificateLogin(String state, String certificateHeader, String tenant, String origin)
+            throws Exception {
+        var request = post("/api/login/certificate")
+                .with(host(SECURE_HOST))
+                .queryParam(TenantDomainFilter.TENANT_QUERY_PARAMETER, tenant)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .header(HttpHeaders.ORIGIN, origin);
+        if (state != null) {
+            request.param("state", state);
+        }
+        if (certificateHeader != null) {
+            request.header(CertificateLoginFilter.CLIENT_CERT_HEADER, certificateHeader);
+        }
         return mockMvc.perform(request).andReturn();
     }
 

@@ -42,7 +42,7 @@ public record CertificatePolicyProperties(
         return trimmed;
     }
 
-    private static boolean isOid(String oid) {
+    static boolean isOid(String oid) {
         String[] arcs = oid.split("\\.", -1);
         if (arcs.length < 2 || arcs[0].length() != 1 || arcs[0].charAt(0) > '2') {
             return false;

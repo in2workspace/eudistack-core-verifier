@@ -2,6 +2,7 @@ package es.in2.vcverifier.verifier.infrastructure.controller;
 
 import es.in2.vcverifier.shared.config.CertificateLoginFilter;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.shared.crypto.ClientCertificateHeaders;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow;
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
@@ -34,6 +35,8 @@ class CertificateLoginControllerTest {
 
     private static final String HEADER = ":MIIB:";
     private static final List<String> CHAIN = List.of(":MIIC:", ":MIID:");
+    private static final String ALB_HEADER = "-----BEGIN%20CERTIFICATE-----%0AMIIB%0A-----END%20CERTIFICATE-----%0A";
+    private static final ClientCertificateHeaders HEADERS = new ClientCertificateHeaders(null, HEADER, CHAIN);
 
     @Mock
     private CertificateLoginWorkflow workflow;
@@ -43,7 +46,8 @@ class CertificateLoginControllerTest {
 
     @Test
     void certificate_completedLogin_returnsTheRedirectUri() {
-        when(workflow.login("s-1", "cgcom", HEADER, CHAIN)).thenReturn(new Outcome.Completed("https://portal.example.com/cb?code=c"));
+        when(workflow.login("s-1", "cgcom", HEADERS))
+                .thenReturn(new Outcome.Completed("https://portal.example.com/cb?code=c"));
 
         ResponseEntity<Object> response = controller.certificate(
                 new CertificateLoginController.CertificateLoginRequest("s-1"), request());
@@ -51,7 +55,7 @@ class CertificateLoginControllerTest {
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody())
                 .isEqualTo(new CertificateLoginController.CertificateLoginResponse("https://portal.example.com/cb?code=c"));
-        verify(workflow).login("s-1", "cgcom", HEADER, CHAIN);
+        verify(workflow).login("s-1", "cgcom", HEADERS);
     }
 
     @ParameterizedTest
@@ -69,7 +73,7 @@ class CertificateLoginControllerTest {
     })
     void certificate_rejectedLogin_returnsAProblemWithItsCode(CertificateLoginReason reason, int status,
                                                               String type, String title) {
-        when(workflow.login("s-1", "cgcom", HEADER, CHAIN)).thenReturn(new Outcome.Rejected(reason));
+        when(workflow.login("s-1", "cgcom", HEADERS)).thenReturn(new Outcome.Rejected(reason));
 
         ResponseEntity<Object> response = controller.certificate(
                 new CertificateLoginController.CertificateLoginRequest("s-1"), request());
@@ -87,7 +91,7 @@ class CertificateLoginControllerTest {
 
     @Test
     void certificate_trustValidationUnavailable_tellsWhenToRetry() {
-        when(workflow.login("s-1", "cgcom", HEADER, CHAIN))
+        when(workflow.login("s-1", "cgcom", HEADERS))
                 .thenReturn(new Outcome.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE));
 
         ResponseEntity<Object> response = controller.certificate(
@@ -100,7 +104,7 @@ class CertificateLoginControllerTest {
     @ParameterizedTest
     @EnumSource(value = CertificateLoginReason.class, names = {"CERTIFICATE_REVOKED", "INTERNAL_ERROR"})
     void certificate_rejectionThatARetryCannotFix_doesNotTellWhenToRetry(CertificateLoginReason reason) {
-        when(workflow.login("s-1", "cgcom", HEADER, CHAIN)).thenReturn(new Outcome.Rejected(reason));
+        when(workflow.login("s-1", "cgcom", HEADERS)).thenReturn(new Outcome.Rejected(reason));
 
         ResponseEntity<Object> response = controller.certificate(
                 new CertificateLoginController.CertificateLoginRequest("s-1"), request());
@@ -125,12 +129,25 @@ class CertificateLoginControllerTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/verifier/api/login/certificate");
         request.setAttribute(TenantDomainFilter.TENANT_ATTRIBUTE, "cgcom");
         request.addHeader(CertificateLoginFilter.CLIENT_CERT_HEADER, HEADER);
-        when(workflow.login("s-1", "cgcom", HEADER, List.of()))
+        when(workflow.login("s-1", "cgcom", new ClientCertificateHeaders(null, HEADER, List.of())))
                 .thenReturn(new Outcome.Rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
 
         controller.certificate(new CertificateLoginController.CertificateLoginRequest("s-1"), request);
 
-        verify(workflow).login("s-1", "cgcom", HEADER, List.of());
+        verify(workflow).login("s-1", "cgcom", new ClientCertificateHeaders(null, HEADER, List.of()));
+    }
+
+    @Test
+    void certificate_withTheLoadBalancerCertificate_passesItWithTheOtherHeaders() {
+        MockHttpServletRequest request = request();
+        request.addHeader(CertificateLoginFilter.ALB_CLIENT_CERT_HEADER, ALB_HEADER);
+        ClientCertificateHeaders headers = new ClientCertificateHeaders(ALB_HEADER, HEADER, CHAIN);
+        when(workflow.login("s-1", "cgcom", headers))
+                .thenReturn(new Outcome.Rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
+
+        controller.certificate(new CertificateLoginController.CertificateLoginRequest("s-1"), request);
+
+        verify(workflow).login("s-1", "cgcom", headers);
     }
 
     private static MockHttpServletRequest request() {

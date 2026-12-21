@@ -34,6 +34,7 @@ public final class TestCertificates {
     public static final String SPANISH_REPRESENTATIVE_POLICY = "2.16.724.1.3.5.8";
     public static final String FIRMAPROFESIONAL_CORPORATE_POLICY = "1.3.6.1.4.1.13177.10.1.2.2";
     public static final String UNKNOWN_PROVIDER_CORPORATE_POLICY = "1.3.6.1.4.1.18332.3.4.1.6.22";
+    public static final String IDENTITY_CARD_AUTHENTICATION_POLICY = "2.16.724.1.2.2.2.4";
     private static final String QCP_N = "0.4.0.194112.1.0";
     private static final ASN1ObjectIdentifier ORGANIZATION_IDENTIFIER = new ASN1ObjectIdentifier("2.5.4.97");
     private static final ASN1ObjectIdentifier QC_STATEMENTS = new ASN1ObjectIdentifier("1.3.6.1.5.5.7.1.3");
@@ -66,6 +67,11 @@ public final class TestCertificates {
 
     public static X509Certificate naturalPerson(Person person, boolean qscd, Instant notAfter) {
         return issue(subject(person).build(), person.email(), qscd, notAfter);
+    }
+
+    public static X509Certificate identityCardAuthentication(Person person) {
+        return build(CA_NAME, subject(person).build(), keyPair(), CA_KEYS.getPrivate(), person.email(), false,
+                QC_TYPE_ESIGN, Instant.now().plus(365, ChronoUnit.DAYS), IDENTITY_CARD_AUTHENTICATION_POLICY);
     }
 
     public static X509Certificate passportHolder(Person person, boolean qscd) {
@@ -114,6 +120,19 @@ public final class TestCertificates {
 
     public static String header(X509Certificate certificate) {
         return ":" + base64(certificate) + ":";
+    }
+
+    public static String albHeader(X509Certificate... chain) {
+        StringBuilder pem = new StringBuilder();
+        for (X509Certificate certificate : chain) {
+            String body = base64(certificate);
+            pem.append("-----BEGIN CERTIFICATE-----\n");
+            for (int start = 0; start < body.length(); start += 64) {
+                pem.append(body, start, Math.min(start + 64, body.length())).append('\n');
+            }
+            pem.append("-----END CERTIFICATE-----\n");
+        }
+        return pem.toString().replace(" ", "%20").replace("\n", "%0A");
     }
 
     public static String base64(X509Certificate certificate) {

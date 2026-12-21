@@ -2,6 +2,7 @@ package es.in2.vcverifier.verifier.application.workflow;
 
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.crypto.CertificateSubjectService;
+import es.in2.vcverifier.shared.crypto.ClientCertificateHeaders;
 import es.in2.vcverifier.shared.crypto.ClientCertificateReader;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.shared.domain.model.CertificateAuthentication;
@@ -14,6 +15,7 @@ import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableExceptio
 import es.in2.vcverifier.verifier.application.workflow.CertificateLoginWorkflow.Outcome;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.model.audit.AuditedPerson;
 import es.in2.vcverifier.verifier.domain.model.audit.CertificateAuthenticationAudit;
@@ -65,6 +67,8 @@ class CertificateLoginWorkflowTest {
     private static final String TENANT = "cgcom";
     private static final String HEADER = ":MIIB:";
     private static final List<String> CHAIN = List.of(":MIIC:");
+    private static final ClientCertificateHeaders HEADERS = new ClientCertificateHeaders(null, HEADER, CHAIN);
+    private static final ClientCertificateHeaders NO_HEADERS = new ClientCertificateHeaders(null, null, List.of());
     private static final String SUBJECT = "b2f1c3";
     private static final String CORRELATION_ID = "corr-1";
     private static final CertificateIdentity IDENTITY = new CertificateIdentity(
@@ -108,10 +112,10 @@ class CertificateLoginWorkflowTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq(TENANT), eq(issued), any(), anyString()))
                 .thenReturn("https://portal.example.com/callback?code=c&state=s-1");
 
-        Outcome outcome = workflow.login(STATE, TENANT, HEADER, CHAIN);
+        Outcome outcome = workflow.login(STATE, TENANT, HEADERS);
 
         assertThat(outcome).isEqualTo(new Outcome.Completed("https://portal.example.com/callback?code=c&state=s-1"));
-        verify(certificateTrustValidationPort).validate(leaf, List.of(issuer));
+        verify(certificateTrustValidationPort).validate(leaf, List.of(issuer), CertificateAddress.MAIN);
         ArgumentCaptor<CertificateAuthentication> authentication = ArgumentCaptor.forClass(CertificateAuthentication.class);
         verify(authorizationResponseProcessorService).issueCodeForCertificateLogin(eq(STATE), eq(TENANT), authentication.capture());
         assertThat(authentication.getValue()).isEqualTo(new CertificateAuthentication(SUBJECT, IDENTITY,
@@ -124,7 +128,7 @@ class CertificateLoginWorkflowTest {
 
     @Test
     void login_unknownState_isLoginNotFoundWithoutValidating() {
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(certificateTrustValidationPort, authorizationResponseProcessorService);
     }
 
@@ -132,7 +136,7 @@ class CertificateLoginWorkflowTest {
     void login_loginOfAnotherTenant_isLoginNotFoundWithoutValidating() {
         givenOpenLogin(Map.of(AUTHORIZE_TENANT, "kpmg"));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(certificateTrustValidationPort);
     }
 
@@ -140,7 +144,7 @@ class CertificateLoginWorkflowTest {
     void login_expiredLogin_isLoginNotFound() {
         givenOpenLogin(Map.of(EXPIRATION, NOW.getEpochSecond()));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(certificateTrustValidationPort);
     }
 
@@ -148,42 +152,42 @@ class CertificateLoginWorkflowTest {
     void login_loginThatDoesNotOfferTheCertificate_isLoginNotFound() {
         givenOpenLogin(Map.of(LOGIN_METHODS, List.of("wallet")));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(certificateTrustValidationPort);
     }
 
     @Test
     void login_requestWithoutTenant_isLoginNotFound() {
-        assertThat(workflow.login(STATE, null, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        assertThat(workflow.login(STATE, null, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(cache, certificateTrustValidationPort);
     }
 
     @Test
     void login_withoutCertificateHeader_isCertificateMissing() {
         givenOpenLogin(Map.of());
-        when(clientCertificateReader.readChain(null, List.of())).thenThrow(new IllegalArgumentException("empty"));
+        when(clientCertificateReader.readChain(NO_HEADERS)).thenThrow(new IllegalArgumentException("empty"));
 
-        assertThat(workflow.login(STATE, TENANT, null, List.of())).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_MISSING));
+        assertThat(workflow.login(STATE, TENANT, NO_HEADERS)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_MISSING));
         verifyNoInteractions(certificateTrustValidationPort);
     }
 
     @Test
     void login_unreadableCertificateHeader_isCertificateMissing() {
         givenOpenLogin(Map.of());
-        when(clientCertificateReader.readChain(HEADER, CHAIN)).thenThrow(new IllegalArgumentException("unreadable"));
+        when(clientCertificateReader.readChain(HEADERS)).thenThrow(new IllegalArgumentException("unreadable"));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_MISSING));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_MISSING));
         verifyNoInteractions(certificateTrustValidationPort);
     }
 
     @Test
     void login_rejectedByTheTrustValidation_returnsItsReasonWithoutIssuingACode() {
         givenOpenLogin(Map.of());
-        when(clientCertificateReader.readChain(HEADER, CHAIN)).thenReturn(List.of(leaf, issuer));
-        when(certificateTrustValidationPort.validate(leaf, List.of(issuer)))
+        when(clientCertificateReader.readChain(HEADERS)).thenReturn(List.of(leaf, issuer));
+        when(certificateTrustValidationPort.validate(leaf, List.of(issuer), CertificateAddress.MAIN))
                 .thenReturn(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_REVOKED));
         verifyNoInteractions(authorizationResponseProcessorService);
     }
 
@@ -193,7 +197,7 @@ class CertificateLoginWorkflowTest {
         givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")),
                 new CertificateIdentity("JOSE ANTONIO", "GARCIA FERNANDEZ", "NAME", null, null, null));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
         verifyNoInteractions(authorizationResponseProcessorService);
     }
 
@@ -202,7 +206,7 @@ class CertificateLoginWorkflowTest {
         givenOpenLogin(Map.of(ACR_REQUESTED, AssuranceLevel.HIGH.acrValue(), ACR_ESSENTIAL, true));
         givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("swk")), IDENTITY);
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LEVEL_NOT_MET));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LEVEL_NOT_MET));
         verifyNoInteractions(authorizationResponseProcessorService);
     }
 
@@ -216,7 +220,7 @@ class CertificateLoginWorkflowTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq(TENANT), eq(issued), any(), anyString()))
                 .thenReturn("https://portal.example.com/callback");
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isInstanceOf(Outcome.Completed.class);
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isInstanceOf(Outcome.Completed.class);
     }
 
     @Test
@@ -226,7 +230,7 @@ class CertificateLoginWorkflowTest {
         when(authorizationResponseProcessorService.issueCodeForCertificateLogin(eq(STATE), eq(TENANT), any()))
                 .thenReturn(Optional.empty());
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(ssoLoginCompletionWorkflow);
     }
 
@@ -240,7 +244,7 @@ class CertificateLoginWorkflowTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq(TENANT), eq(issued), any(), anyString()))
                 .thenThrow(new LoginCompletionUnavailableException("unavailable"));
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.INTERNAL_ERROR));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.INTERNAL_ERROR));
     }
 
     @Test
@@ -253,7 +257,7 @@ class CertificateLoginWorkflowTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq(TENANT), eq(issued), any(), anyString()))
                 .thenReturn("https://portal.example.com/callback");
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         CertificateAuthenticationAudit audit = auditedCertificateAuthentication();
         assertThat(audit.result()).isEqualTo(AuditResult.SUCCESS);
@@ -270,7 +274,7 @@ class CertificateLoginWorkflowTest {
 
     @Test
     void login_unknownState_isNotAudited() {
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         verifyNoInteractions(authenticationAuditPort);
         assertThat(auditTrail.correlationIds()).isEmpty();
@@ -279,9 +283,9 @@ class CertificateLoginWorkflowTest {
     @Test
     void login_openLogin_runsUnderTheLoginCorrelationId() {
         givenOpenLogin(Map.of());
-        when(clientCertificateReader.readChain(null, List.of())).thenThrow(new IllegalArgumentException("empty"));
+        when(clientCertificateReader.readChain(NO_HEADERS)).thenThrow(new IllegalArgumentException("empty"));
 
-        workflow.login(STATE, TENANT, null, List.of());
+        workflow.login(STATE, TENANT, NO_HEADERS);
 
         assertThat(auditTrail.correlationIds()).containsExactly(CORRELATION_ID);
     }
@@ -290,7 +294,7 @@ class CertificateLoginWorkflowTest {
     void login_loginOfAnotherTenant_isNotAudited() {
         givenOpenLogin(Map.of(AUTHORIZE_TENANT, "kpmg"));
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         verifyNoInteractions(authenticationAuditPort);
     }
@@ -298,9 +302,9 @@ class CertificateLoginWorkflowTest {
     @Test
     void login_withoutCertificateHeader_auditsCertificateMissingWithoutCertificateData() {
         givenOpenLogin(Map.of());
-        when(clientCertificateReader.readChain(null, List.of())).thenThrow(new IllegalArgumentException("empty"));
+        when(clientCertificateReader.readChain(NO_HEADERS)).thenThrow(new IllegalArgumentException("empty"));
 
-        workflow.login(STATE, TENANT, null, List.of());
+        workflow.login(STATE, TENANT, NO_HEADERS);
 
         CertificateAuthenticationAudit audit = auditedCertificateAuthentication();
         assertThat(audit.result()).isEqualTo(AuditResult.DENIED);
@@ -316,7 +320,7 @@ class CertificateLoginWorkflowTest {
         givenOpenLogin(Map.of());
         givenCertificate(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_REVOKED), IDENTITY);
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         CertificateAuthenticationAudit audit = auditedCertificateAuthentication();
         assertThat(audit.result()).isEqualTo(AuditResult.DENIED);
@@ -332,7 +336,7 @@ class CertificateLoginWorkflowTest {
         givenOpenLogin(Map.of());
         givenCertificate(new CertificateTrust.Rejected(CertificateLoginReason.VALIDATION_UNAVAILABLE), IDENTITY);
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         CertificateAuthenticationAudit audit = auditedCertificateAuthentication();
         assertThat(audit.result()).isEqualTo(AuditResult.FAILURE);
@@ -345,7 +349,7 @@ class CertificateLoginWorkflowTest {
         givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")),
                 new CertificateIdentity("JOSE ANTONIO", "GARCIA FERNANDEZ", "NAME", null, null, null));
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         assertThat(auditedCertificateAuthentication().reason()).isEqualTo(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED);
     }
@@ -355,7 +359,7 @@ class CertificateLoginWorkflowTest {
         givenOpenLogin(Map.of(ACR_REQUESTED, AssuranceLevel.HIGH.acrValue(), ACR_ESSENTIAL, true));
         givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.SUBSTANTIAL, List.of("swk")), IDENTITY);
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         CertificateAuthenticationAudit audit = auditedCertificateAuthentication();
         assertThat(audit.result()).isEqualTo(AuditResult.DENIED);
@@ -369,7 +373,7 @@ class CertificateLoginWorkflowTest {
         when(authorizationResponseProcessorService.issueCodeForCertificateLogin(eq(STATE), eq(TENANT), any()))
                 .thenReturn(Optional.empty());
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         verifyNoInteractions(authenticationAuditPort);
     }
@@ -385,25 +389,25 @@ class CertificateLoginWorkflowTest {
                 .thenReturn("https://portal.example.com/callback");
         doThrow(new IllegalStateException("audit down")).when(authenticationAuditPort).certificateAuthentication(any());
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN))
+        assertThat(workflow.login(STATE, TENANT, HEADERS))
                 .isEqualTo(new Outcome.Completed("https://portal.example.com/callback"));
     }
 
     @Test
     void login_auditFailsOnARejection_keepsTheReason() {
         givenOpenLogin(Map.of());
-        when(clientCertificateReader.readChain(HEADER, CHAIN)).thenThrow(new IllegalArgumentException("unreadable"));
+        when(clientCertificateReader.readChain(HEADERS)).thenThrow(new IllegalArgumentException("unreadable"));
         doThrow(new IllegalStateException("audit down")).when(authenticationAuditPort).certificateAuthentication(any());
 
-        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_MISSING));
+        assertThat(workflow.login(STATE, TENANT, HEADERS)).isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_MISSING));
     }
 
     @Test
     void login_loginWithoutCorrelationId_auditsWithAGeneratedOne() {
         givenOpenLogin(Map.of(AUDIT_CORRELATION_ID, 42));
-        when(clientCertificateReader.readChain(HEADER, CHAIN)).thenThrow(new IllegalArgumentException("unreadable"));
+        when(clientCertificateReader.readChain(HEADERS)).thenThrow(new IllegalArgumentException("unreadable"));
 
-        workflow.login(STATE, TENANT, HEADER, CHAIN);
+        workflow.login(STATE, TENANT, HEADERS);
 
         assertThat(auditedCertificateAuthentication().correlationId()).isNotBlank().isNotEqualTo(CORRELATION_ID);
     }
@@ -429,9 +433,24 @@ class CertificateLoginWorkflowTest {
                 .build());
     }
 
+    @Test
+    void login_withTheLoadBalancerHeader_validatesThroughTheCompatibleAddress() {
+        ClientCertificateHeaders albHeaders = new ClientCertificateHeaders("-----BEGIN%20CERTIFICATE-----", null, List.of());
+        givenOpenLogin(Map.of());
+        when(clientCertificateReader.readChain(albHeaders)).thenReturn(List.of(leaf, issuer));
+        when(clientCertificateReader.read(leaf)).thenReturn(
+                new ClientCertificate(IDENTITY, "CN=AC DNIE 004", "ab12", NOW.plusSeconds(86_400)));
+        when(certificateTrustValidationPort.validate(leaf, List.of(issuer), CertificateAddress.COMPATIBLE))
+                .thenReturn(new CertificateTrust.Rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+
+        assertThat(workflow.login(STATE, TENANT, albHeaders))
+                .isEqualTo(rejected(CertificateLoginReason.CERTIFICATE_NOT_QUALIFIED));
+        verify(certificateTrustValidationPort).validate(leaf, List.of(issuer), CertificateAddress.COMPATIBLE);
+    }
+
     private void givenCertificate(CertificateTrust trust, CertificateIdentity identity) {
-        when(clientCertificateReader.readChain(HEADER, CHAIN)).thenReturn(List.of(leaf, issuer));
-        when(certificateTrustValidationPort.validate(leaf, List.of(issuer))).thenReturn(trust);
+        when(clientCertificateReader.readChain(HEADERS)).thenReturn(List.of(leaf, issuer));
+        when(certificateTrustValidationPort.validate(leaf, List.of(issuer), CertificateAddress.MAIN)).thenReturn(trust);
         when(clientCertificateReader.read(leaf)).thenReturn(
                 new ClientCertificate(identity, "CN=AC FNMT Usuarios", "ab12", NOW.plusSeconds(86_400)));
         if (identity.personalAdministrativeNumber() != null) {

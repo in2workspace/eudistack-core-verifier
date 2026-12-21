@@ -2,6 +2,7 @@ package es.in2.vcverifier.verifier.application.workflow;
 
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.crypto.CertificateSubjectService;
+import es.in2.vcverifier.shared.crypto.ClientCertificateHeaders;
 import es.in2.vcverifier.shared.crypto.ClientCertificateReader;
 import es.in2.vcverifier.shared.domain.model.AssuranceLevel;
 import es.in2.vcverifier.shared.domain.model.CertificateAuthentication;
@@ -12,6 +13,7 @@ import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableException;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
+import es.in2.vcverifier.verifier.domain.model.CertificateAddress;
 import es.in2.vcverifier.verifier.domain.model.CertificateLoginReason;
 import es.in2.vcverifier.verifier.domain.model.CertificateTrust;
 import es.in2.vcverifier.verifier.domain.model.audit.AuditedPerson;
@@ -65,33 +67,35 @@ public class CertificateLoginWorkflow {
         }
     }
 
-    public Outcome login(String state, String tenant, String clientCert, List<String> clientCertChain) {
+    public Outcome login(String state, String tenant, ClientCertificateHeaders headers) {
         Optional<OAuth2AuthorizationRequest> login = openCertificateLogin(state, tenant);
         if (login.isEmpty()) {
             return rejected(CertificateLoginReason.LOGIN_NOT_FOUND);
         }
         String correlationId = correlationId(login.get());
         return auditTrailPort.withCorrelationId(correlationId,
-                () -> login(state, tenant, clientCert, clientCertChain, login.get(), correlationId));
+                () -> login(state, tenant, headers, login.get(), correlationId));
     }
 
-    private Outcome login(String state, String tenant, String clientCert, List<String> clientCertChain,
+    private Outcome login(String state, String tenant, ClientCertificateHeaders headers,
                           OAuth2AuthorizationRequest login, String correlationId) {
         String clientId = login.getClientId();
         List<X509Certificate> chain;
         try {
-            chain = clientCertificateReader.readChain(clientCert, clientCertChain);
+            chain = clientCertificateReader.readChain(headers);
         } catch (IllegalArgumentException e) {
-            log.warn("event=certificate_login_unreadable_certificate clientId={} reason=\"{}\" certificateLength={} "
-                            + "chainHeaders={} chainLength={}",
+            log.warn("event=certificate_login_unreadable_certificate clientId={} reason=\"{}\" albCertificateLength={} "
+                            + "certificateLength={} chainHeaders={} chainLength={}",
                     sanitize(clientId), e.getMessage(),
-                    clientCert == null ? 0 : clientCert.length(),
-                    clientCertChain.size(), clientCertChain.stream().mapToInt(String::length).sum());
+                    length(headers.albClientCert()), length(headers.clientCert()),
+                    headers.clientCertChain().size(),
+                    headers.clientCertChain().stream().mapToInt(String::length).sum());
             return audited(tenant, correlationId, clientId, CertificateLoginReason.CERTIFICATE_MISSING, null);
         }
 
         ClientCertificate certificate = clientCertificateReader.read(chain.getFirst());
-        CertificateTrust trust = certificateTrustValidationPort.validate(chain.getFirst(), chain.subList(1, chain.size()));
+        CertificateTrust trust = certificateTrustValidationPort.validate(chain.getFirst(), chain.subList(1, chain.size()),
+                address(headers));
         if (!(trust instanceof CertificateTrust.Trusted(AssuranceLevel level, List<String> amr))) {
             return audited(tenant, correlationId, clientId, ((CertificateTrust.Rejected) trust).reason(), certificate);
         }
@@ -127,6 +131,11 @@ public class CertificateLoginWorkflow {
             log.warn("event=certificate_login_completion_failed clientId={}", sanitize(issued.get().clientId()));
             return rejected(CertificateLoginReason.INTERNAL_ERROR);
         }
+    }
+
+    private static CertificateAddress address(ClientCertificateHeaders headers) {
+        String albClientCert = headers.albClientCert();
+        return albClientCert != null && !albClientCert.isBlank() ? CertificateAddress.COMPATIBLE : CertificateAddress.MAIN;
     }
 
     private Optional<OAuth2AuthorizationRequest> openCertificateLogin(String state, String tenant) {
@@ -179,6 +188,10 @@ public class CertificateLoginWorkflow {
         return login.getAdditionalParameters().get(AUDIT_CORRELATION_ID) instanceof String id
                 ? id
                 : UUID.randomUUID().toString();
+    }
+
+    private static int length(String header) {
+        return header == null ? 0 : header.length();
     }
 
     private static Outcome rejected(CertificateLoginReason reason) {

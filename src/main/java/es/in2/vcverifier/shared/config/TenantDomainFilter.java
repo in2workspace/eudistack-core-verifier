@@ -14,6 +14,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
+import static es.in2.vcverifier.shared.domain.util.LogSanitizer.sanitize;
 
 /**
  * Resolves the tenant identifier from the request and stores it as a request
@@ -45,6 +46,7 @@ import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
 public class TenantDomainFilter extends OncePerRequestFilter {
 
     public static final String TENANT_ATTRIBUTE = "tenantDomain";
+    public static final String TENANT_QUERY_PARAMETER = "tenant";
 
     private static final String MDC_TENANT_DOMAIN = "tenantDomain";
     private static final String TENANT_PATTERN = "^[a-zA-Z0-9_-]+$";
@@ -56,6 +58,9 @@ public class TenantDomainFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String tenant = extractTenantFromHeader(request);
+        if (CertificateLoginFilter.isCertificateLogin(request) && tenant == null) {
+            tenant = extractTenantFromQuery(request);
+        }
         if (tenant == null) {
             tenant = extractTenantFromHostname(request);
         }
@@ -85,6 +90,24 @@ public class TenantDomainFilter extends OncePerRequestFilter {
         return tenant;
     }
 
+    private String extractTenantFromQuery(HttpServletRequest request) {
+        String query = request.getQueryString();
+        if (query == null || query.isBlank()) {
+            return null;
+        }
+        for (String parameter : query.split("&")) {
+            if (parameter.startsWith(TENANT_QUERY_PARAMETER + "=")) {
+                String value = parameter.substring(TENANT_QUERY_PARAMETER.length() + 1);
+                String tenant = value.isBlank() ? null : validateTenant(value, TENANT_QUERY_PARAMETER + " query parameter");
+                if (tenant != null) {
+                    log.debug("Verifier: Resolved tenant '{}' from {} query parameter", tenant, TENANT_QUERY_PARAMETER);
+                }
+                return tenant;
+            }
+        }
+        return null;
+    }
+
     private String extractTenantFromHostname(HttpServletRequest request) {
         String hostname = request.getServerName();
         if (hostname == null || hostname.isBlank()) {
@@ -105,7 +128,7 @@ public class TenantDomainFilter extends OncePerRequestFilter {
 
     private String validateTenant(String candidate, String source) {
         if (!candidate.matches(TENANT_PATTERN)) {
-            log.warn("Verifier: Invalid tenant identifier from {}: {}", source, candidate);
+            log.warn("Verifier: Invalid tenant identifier from {}: {}", source, sanitize(candidate));
             return null;
         }
         return candidate.toLowerCase();
