@@ -288,7 +288,6 @@ class LoginMethodsWorkflowTest {
     void startSameDeviceWallet_withoutTheBindingOfTheLogin_isRejectedAndCreatesNothing() {
         cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce",
                 BROWSER_BINDING_HASH, "bind-hash"));
-        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
 
         assertThat(workflow.startSameDeviceWallet(STATE, TENANT, null)).isInstanceOf(WalletRequestResult.BindingRejected.class);
         assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "another-browser"))
@@ -297,9 +296,20 @@ class LoginMethodsWorkflowTest {
     }
 
     @Test
+    void startSameDeviceWallet_bindingRejected_doesNotCreateTheQrRequestOfTheLogin() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), BROWSER_BINDING_HASH, "bind-hash"));
+
+        assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "another-browser"))
+                .isInstanceOf(WalletRequestResult.BindingRejected.class);
+
+        assertThat(cache.getIfPresent(STATE).getAdditionalParameters())
+                .doesNotContainKeys(WALLET_AUTH_REQUEST, VP_NONCE);
+        verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
+    @Test
     void startSameDeviceWallet_loginWithoutBindingHash_isRejected() {
         cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce"));
-        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
 
         assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash"))
                 .isInstanceOf(WalletRequestResult.BindingRejected.class);

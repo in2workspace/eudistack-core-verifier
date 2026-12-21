@@ -105,6 +105,16 @@ public class LoginMethodsWorkflow {
      * @param browserBindingHash SHA-256 (hex) of the request's binding cookie, or {@code null} when it has none
      */
     public WalletRequestResult startSameDeviceWallet(String state, String tenant, String browserBindingHash) {
+        // The binding is checked before anything is written: a request from another browser changes nothing.
+        Optional<OAuth2AuthorizationRequest> open = openLogin(state, tenant);
+        if (open.isEmpty()) {
+            return new WalletRequestResult.LoginNotFound();
+        }
+        if (!isBoundTo(open.get(), browserBindingHash)) {
+            log.warn("event=login_same_device_binding_rejected clientId={}", sanitize(open.get().getClientId()));
+            return new WalletRequestResult.BindingRejected();
+        }
+
         // Creates the QR request if the login has none yet: it holds the OID4VP nonce both requests share.
         WalletRequestResult qrRequest = startWallet(state, tenant);
         if (!(qrRequest instanceof WalletRequestResult.Created created)) {
@@ -115,10 +125,6 @@ public class LoginMethodsWorkflow {
                 : registeredClientRepository.findByClientId(login.getClientId());
         if (registeredClient == null || !(login.getAdditionalParameters().get(VP_NONCE) instanceof String nonce)) {
             return new WalletRequestResult.LoginNotFound();
-        }
-        if (!isBoundTo(login, browserBindingHash)) {
-            log.warn("event=login_same_device_binding_rejected clientId={}", sanitize(login.getClientId()));
-            return new WalletRequestResult.BindingRejected();
         }
 
         String aliasState = newAliasState();
