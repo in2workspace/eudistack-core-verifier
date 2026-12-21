@@ -80,11 +80,6 @@ import static org.springframework.security.oauth2.core.oidc.IdTokenClaimNames.NO
 @RequiredArgsConstructor
 public class AuthorizationResponseProcessorServiceImpl implements AuthorizationResponseProcessorService {
 
-    /** RFC 6749 section 4.1.2.1 error codes a wallet error may be passed on as. */
-    private static final Set<String> RP_ERROR_CODES = Set.of(
-            OAuth2ErrorCodes.INVALID_REQUEST, OAuth2ErrorCodes.UNAUTHORIZED_CLIENT, OAuth2ErrorCodes.ACCESS_DENIED,
-            OAuth2ErrorCodes.UNSUPPORTED_RESPONSE_TYPE, OAuth2ErrorCodes.INVALID_SCOPE, OAuth2ErrorCodes.SERVER_ERROR,
-            OAuth2ErrorCodes.TEMPORARILY_UNAVAILABLE);
     private static final String WALLET_ERROR_DESCRIPTION = "the wallet did not complete the presentation";
 
     private final CacheStore<OAuth2AuthorizationRequest> cacheStoreForOAuth2AuthorizationRequest;
@@ -419,8 +414,8 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
     public AuthResponseResult handleWalletError(String state, String walletError, String tenant) {
         OAuth2AuthorizationRequest login = consumeCachedRequest(state, tenant);
         checkLoginNotExpired(state, login);
-        String error = RP_ERROR_CODES.contains(walletError) ? walletError : OAuth2ErrorCodes.ACCESS_DENIED;
-        log.info("event=wallet_error_response clientId={} error={}", sanitize(login.getClientId()), error);
+        String error = WalletErrorCodes.normalize(walletError).orElse(OAuth2ErrorCodes.ACCESS_DENIED);
+        log.info("event=wallet_error_response clientId={} error={}", sanitize(login.getClientId()), sanitize(error));
         Object browserBindingHash = login.getAdditionalParameters().get(BROWSER_BINDING_HASH);
         return new AuthResponseResult(
                 null,

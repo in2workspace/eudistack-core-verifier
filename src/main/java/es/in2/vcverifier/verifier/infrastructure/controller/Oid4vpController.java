@@ -15,6 +15,7 @@ import es.in2.vcverifier.sso.domain.model.SsoAuditEvent;
 import es.in2.vcverifier.sso.domain.port.SsoAuditPort;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
 import es.in2.vcverifier.verifier.domain.service.AuthorizationResponseProcessorService;
+import es.in2.vcverifier.verifier.infrastructure.adapter.WalletErrorCodes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -117,10 +119,11 @@ public class Oid4vpController {
         String loginState = sameDeviceRequest ? sameDevice.loginState() : state;
 
         if (vpToken == null || vpToken.isBlank()) {
-            if (!sameDeviceRequest || walletError == null || walletError.isBlank()) {
+            Optional<String> normalizedError = WalletErrorCodes.normalize(walletError);
+            if (!sameDeviceRequest || normalizedError.isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vp_token is required");
             }
-            return walletErrorResponse(loginState, walletError, tenant, correlationId);
+            return walletErrorResponse(loginState, normalizedError.get(), tenant, correlationId);
         }
 
         AuthResponseResult result;
