@@ -66,7 +66,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
-import static es.in2.vcverifier.shared.domain.util.Constants.STATE_MAX_LENGTH;
 import static es.in2.vcverifier.shared.domain.util.Constants.VP_NONCE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -322,6 +321,16 @@ class SameDeviceLoginIT {
         assertThat(cacheStoreForAuthorizationCodeData.getIfPresent(issuedCode)).isNull();
         assertThat(oAuth2AuthorizationService.findByToken(issuedCode, new OAuth2TokenType(OAuth2ParameterNames.CODE)))
                 .isNull();
+        // ... and it cannot be redeemed, even with the right PKCE verifier
+        mockMvc.perform(post("/oidc/token")
+                        .header("X-Forwarded-Proto", "https")
+                        .header(X_TENANT, TENANT)
+                        .param("grant_type", "authorization_code")
+                        .param("code", issuedCode)
+                        .param("redirect_uri", REDIRECT_URI)
+                        .param("client_id", CLIENT_ID)
+                        .param("code_verifier", CODE_VERIFIER))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(200));
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sso_session WHERE tenant = ?",
                 Integer.class, TENANT)).isZero();
         verify(auditPort, atLeastOnce()).publish(argThat((SsoAuditEvent e) ->

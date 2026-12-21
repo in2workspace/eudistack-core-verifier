@@ -228,7 +228,8 @@ class SsoLoginCompletionWorkflowTest {
 
     @Test
     void resolveSameDeviceRedirect_unboundLogin_failsClosedAndRevokesTheCode() {
-        assertThatThrownBy(() -> workflow.resolveSameDeviceRedirect(TENANT, result(null, BASE_URL), () -> "s", "corr"))
+        AuthResponseResult unbound = result(null, BASE_URL);
+        assertThatThrownBy(() -> workflow.resolveSameDeviceRedirect(TENANT, unbound, () -> "s", "corr"))
                 .isInstanceOf(LoginCompletionUnavailableException.class);
 
         verify(authorizationResponseProcessorService).revokeAuthorizationCode(CODE);
