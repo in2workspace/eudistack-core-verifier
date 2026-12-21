@@ -86,7 +86,7 @@ public class Oid4vpController {
     @Operation(
             summary = "Process authorization response from wallet",
             description = "Receives the VP token and state from the wallet after credential presentation, or an "
-                    + "error response (error, error_description). For a same-device request (created by "
+                    + "error response (error; error_description is ignored). For a same-device request (created by "
                     + "POST /api/login/wallet/same-device) the answer is a JSON body with redirect_uri "
                     + "(OpenID4VP 1.0 section 8.2): the wallet must send the browser there. For any other "
                     + "request the answer is an empty 200 and the login tab is notified over SSE.")
@@ -101,9 +101,9 @@ public class Oid4vpController {
             @RequestParam(name = "vp_token", required = false) @Size(max = 65536) String vpToken,
             @Parameter(description = "Error code of an Authorization Error Response (same-device only)")
             @RequestParam(name = "error", required = false) @Size(max = 64) String walletError,
-            @Parameter(description = "Error description of an Authorization Error Response, not passed on")
-            @RequestParam(name = "error_description", required = false) @Size(max = 1024) String errorDescription,
             HttpServletRequest request) {
+        // The error_description of an Authorization Error Response is deliberately not read: the wallet's text
+        // is never logged nor passed on to the Relying Party (only a known error code is, see WalletErrorCodes).
 
         log.info("Processing auth response");
         log.debug("Oid4vpController -- handleAuthResponse -- Request params: state = {}, vpToken=[{} chars]",
@@ -118,14 +118,44 @@ public class Oid4vpController {
         boolean sameDeviceRequest = sameDevice != null;
         String loginState = sameDeviceRequest ? sameDevice.loginState() : state;
 
-        if (vpToken == null || vpToken.isBlank()) {
-            Optional<String> normalizedError = WalletErrorCodes.normalize(walletError);
-            if (!sameDeviceRequest || normalizedError.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vp_token is required");
-            }
-            return walletErrorResponse(loginState, normalizedError.get(), tenant, correlationId);
+        // The answer is classified once and each kind has its own handler, which consumes the login: what the
+        // wallet sends never decides whether the login is processed, only how.
+        return switch (WalletAnswer.of(vpToken, walletError, sameDeviceRequest)) {
+            case WalletAnswer.Presentation presentation ->
+                    presentationResponse(loginState, presentation.vpToken(), sameDeviceRequest, tenant, correlationId);
+            case WalletAnswer.WalletError error -> walletErrorResponse(loginState, error.code(), tenant, correlationId);
+            case WalletAnswer.Invalid _ -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vp_token is required");
+        };
+    }
+
+    /**
+     * What the wallet sent to the Response URI: a presentation, an Authorization Error Response
+     * (OpenID4VP 1.0 section 8.5, accepted only for a same-device request) or neither.
+     */
+    private sealed interface WalletAnswer {
+
+        record Presentation(String vpToken) implements WalletAnswer {
         }
 
+        /** @param code one of the {@link WalletErrorCodes} constants, never the wallet's own value */
+        record WalletError(String code) implements WalletAnswer {
+        }
+
+        record Invalid() implements WalletAnswer {
+        }
+
+        static WalletAnswer of(String vpToken, String walletError, boolean sameDeviceRequest) {
+            if (vpToken != null && !vpToken.isBlank()) {
+                return new Presentation(vpToken);
+            }
+            Optional<String> code = WalletErrorCodes.normalize(walletError);
+            return sameDeviceRequest && code.isPresent() ? new WalletError(code.get()) : new Invalid();
+        }
+    }
+
+    private ResponseEntity<WalletResponse> presentationResponse(String loginState, String vpToken,
+                                                                boolean sameDeviceRequest, String tenant,
+                                                                String correlationId) {
         AuthResponseResult result;
         try {
             result = authorizationResponseProcessorService.handleAuthResponse(loginState, vpToken, tenant);
@@ -164,11 +194,11 @@ public class Oid4vpController {
                     tenant, result, () -> extractSubFromVpToken(vpToken), correlationId);
         } catch (LoginCompletionUnavailableException e) {
             // Fail closed (code already revoked and audited): tell the browser, never send the code.
-            sseEmitterStore.sendValidationFailed(state, "LOGIN_COMPLETION_UNAVAILABLE",
+            sseEmitterStore.sendValidationFailed(loginState, "LOGIN_COMPLETION_UNAVAILABLE",
                     "The login could not be completed, please try again");
             throw e;
         }
-        sseEmitterStore.send(state, browserRedirect);
+        sseEmitterStore.send(loginState, browserRedirect);
         return ResponseEntity.ok().build();
     }
 

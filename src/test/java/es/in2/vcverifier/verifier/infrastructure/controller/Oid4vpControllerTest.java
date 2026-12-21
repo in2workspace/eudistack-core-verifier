@@ -20,7 +20,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.Spy;
@@ -134,7 +133,7 @@ class Oid4vpControllerTest {
                 .thenReturn("https://tenant-a.example.com/verifier/api/login/complete?h=one-time-handle");
 
         // When
-        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request);
 
         // Then: the wallet's tenant is checked by the processor; the browser gets the workflow's URL
         verify(sseEmitterStore).send(STATE, "https://tenant-a.example.com/verifier/api/login/complete?h=one-time-handle");
@@ -151,7 +150,7 @@ class Oid4vpControllerTest {
                 .thenReturn("url");
 
         // When
-        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request);
 
         // Then: the subject is read from the VP token payload
         assertEquals("test-holder", subject.getValue().get());
@@ -169,7 +168,7 @@ class Oid4vpControllerTest {
                 .thenReturn("url");
 
         // When
-        oid4vpController.handleAuthResponse(STATE, vpTokenNoSub, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, vpTokenNoSub, null, request);
 
         // Then: the workflow is the one deciding what an unusable subject means (B5)
         Supplier<String> holderSubject = subject.getValue();
@@ -187,7 +186,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         Supplier<String> holderSubject = subject.getValue();
         assertThrows(IllegalStateException.class, holderSubject::get);
@@ -206,7 +205,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         assertEquals("holder-kb", subject.getValue().get());
     }
@@ -222,7 +221,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         Supplier<String> holderSubject = subject.getValue();
         assertThrows(IllegalStateException.class, holderSubject::get);
@@ -242,7 +241,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, null, null, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         Supplier<String> holderSubject = subject.getValue();
         IllegalStateException ex = assertThrows(IllegalStateException.class, holderSubject::get);
@@ -263,7 +262,7 @@ class Oid4vpControllerTest {
 
         // When / Then: fail closed
         assertThrows(LoginCompletionUnavailableException.class,
-                () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, null, request));
+                () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request));
         verify(sseEmitterStore).sendValidationFailed(eq(STATE), eq("LOGIN_COMPLETION_UNAVAILABLE"), anyString());
         verify(sseEmitterStore, never()).send(anyString(), anyString());
     }
@@ -275,7 +274,7 @@ class Oid4vpControllerTest {
                 .thenThrow(new IllegalStateException("vp invalid"));
 
         // When / Then (ES-01)
-        assertThrows(IllegalStateException.class, () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, null, request));
+        assertThrows(IllegalStateException.class, () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request));
         verify(ssoAuditPort).publish(argThat(e -> e.getEventType() == SsoAuditEvent.EventType.SSO_ESTABLISH_FAILED));
         verifyNoInteractions(sseEmitterStore, ssoLoginCompletionWorkflow);
     }
@@ -291,7 +290,7 @@ class Oid4vpControllerTest {
         when(authorizationResponseProcessorService.handleAuthResponse(STATE, VP_TOKEN, "tenant-a")).thenReturn(result("h"));
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), any(), anyString())).thenReturn("close-url");
 
-        var response = oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, null, request);
+        var response = oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request);
 
         assertEquals(200, response.getStatusCode().value());
         assertNull(response.getBody());
@@ -309,7 +308,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveSameDeviceRedirect(eq("tenant-a"), eq(result), any(), anyString()))
                 .thenReturn(CLOSE_URL);
 
-        var response = oid4vpController.handleAuthResponse(ALIAS, VP_TOKEN, null, null, request);
+        var response = oid4vpController.handleAuthResponse(ALIAS, VP_TOKEN, null, request);
 
         assertEquals(200, response.getStatusCode().value());
         assertEquals(org.springframework.http.MediaType.APPLICATION_JSON, response.getHeaders().getContentType());
@@ -328,7 +327,7 @@ class Oid4vpControllerTest {
                 .thenThrow(new LoginCompletionUnavailableException("unavailable"));
 
         assertThrows(LoginCompletionUnavailableException.class,
-                () -> oid4vpController.handleAuthResponse(ALIAS, VP_TOKEN, null, null, request));
+                () -> oid4vpController.handleAuthResponse(ALIAS, VP_TOKEN, null, request));
         verify(sseEmitterStore).sendValidationFailed(eq(STATE), eq("LOGIN_COMPLETION_UNAVAILABLE"), anyString());
         verify(sseEmitterStore, never()).send(anyString(), anyString());
     }
@@ -343,7 +342,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveSameDeviceErrorRedirect(eq("tenant-a"), eq(errorResult), anyString()))
                 .thenReturn(CLOSE_URL);
 
-        var response = oid4vpController.handleAuthResponse(ALIAS, null, "access_denied", "user said no", request);
+        var response = oid4vpController.handleAuthResponse(ALIAS, null, "access_denied", request);
 
         assertEquals(CLOSE_URL, response.getBody().redirectUri());
         verify(authorizationResponseProcessorService, never()).handleAuthResponse(any(), any(), any());
@@ -354,7 +353,7 @@ class Oid4vpControllerTest {
     void handleAuthResponse_walletErrorOnACrossDeviceRequest_isStillRejectedAsBefore() {
 
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> oid4vpController.handleAuthResponse(STATE, null, "access_denied", null, request));
+                () -> oid4vpController.handleAuthResponse(STATE, null, "access_denied", request));
         verifyNoInteractions(authorizationResponseProcessorService, ssoLoginCompletionWorkflow);
     }
 
@@ -363,7 +362,7 @@ class Oid4vpControllerTest {
         when(cacheStoreForSameDeviceLogin.remove(ALIAS)).thenReturn(new SameDeviceLogin(STATE));
 
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> oid4vpController.handleAuthResponse(ALIAS, " ", null, null, request));
+                () -> oid4vpController.handleAuthResponse(ALIAS, " ", null, request));
     }
 
     private static AuthResponseResult result(String bindingHash) {
