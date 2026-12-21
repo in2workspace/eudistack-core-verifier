@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (EUD-414)
+### Added (EUD-414, version 3.7.1)
 
 - **DNIe login through `secure-d`** (ALB, TLS 1.2 only): the certificate is also read from `X-Amzn-Mtls-Clientcert` (percent-encoded PEM chain, leaf first, 4 certificates at most). Outside `/api/login/certificate` it gets 403; together with `Client-Cert`, `certificate_missing` (401). **Before deploying**: CloudFront of `secure.*` must remove `x-amzn-mtls-*` and the WAF of `secure-d` must block the certificate headers sent by the client.
 - **Notified eID schemes**: new setting `verifier.certificate-login.notified-eid` (`name`, `policies`, `tsp-id`, `level`, `amr`). A `PASSED` certificate without qualification logs in when its trust service provider and a policy (by branch) match a scheme; with `organizationIdentifier` it is `certificate_not_natural_person`. Default: the DNIe (`VATES-S2816015H`, `2.16.724.1.2.2.2.4`, substantial, `hwk`). A malformed OID or `tsp-id` stops the startup.
