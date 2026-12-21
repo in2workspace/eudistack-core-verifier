@@ -14,6 +14,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
+import static es.in2.vcverifier.shared.domain.util.LogSanitizer.sanitize;
 
 /**
  * Resolves the tenant identifier from the request and stores it as a request
@@ -127,7 +128,7 @@ public class TenantDomainFilter extends OncePerRequestFilter {
 
     private String validateTenant(String candidate, String source) {
         if (!candidate.matches(TENANT_PATTERN)) {
-            log.warn("Verifier: Invalid tenant identifier from {}: {}", source, candidate);
+            log.warn("Verifier: Invalid tenant identifier from {}: {}", source, sanitize(candidate));
             return null;
         }
         return candidate.toLowerCase();
