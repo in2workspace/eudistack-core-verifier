@@ -8,6 +8,11 @@ verifier:
   # real vía el Spring context (esa cobertura vive en SafeUrlValidatorTest, unit puro).
   ssrf:
     allow-private: true
+  # Los ITs recorren logins completos desde una sola dirección y comparten contexto: con el
+  # same-device contando también para el límite de autenticación, una suite pasa de 30 llamadas
+  # por minuto. El límite se prueba en RateLimitFilterTest (unit puro); aquí queda desactivado.
+  rate-limit:
+    auth-per-minute: 0
   backend:
     url: https://raw.githubusercontent.com
     identity:
