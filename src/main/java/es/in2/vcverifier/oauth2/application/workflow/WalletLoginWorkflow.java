@@ -30,14 +30,21 @@ public class WalletLoginWorkflow {
     }
 
     /**
-     * The same-device request of a login: same scope and nonce as its QR request, under its own
-     * {@code aliasState}. Returns the {@code openid4vp://} URL the login page hands to the wallet.
+     * @param authRequest the {@code openid4vp://} URL the login page hands to the wallet
+     * @param requestId   id of its cached request object, to drop it when another request replaces this one
      */
-    public String startSameDevice(RegisteredClient registeredClient, String scope, String aliasState,
-                                  String vpNonce, String accessProfile) {
-        return authorizationRequestBuildWorkflow
-                .buildSameDeviceAuthorizationRequest(registeredClient, scope, aliasState, vpNonce, accessProfile)
-                .openid4vpUrl();
+    public record SameDeviceRequest(String authRequest, String requestId) {
+    }
+
+    /**
+     * The same-device request of a login: same scope and nonce as its QR request, under its own
+     * {@code aliasState}.
+     */
+    public SameDeviceRequest startSameDevice(RegisteredClient registeredClient, String scope, String aliasState,
+                                             String vpNonce, String accessProfile) {
+        AuthorizationRequestBuildWorkflow.Result request = authorizationRequestBuildWorkflow
+                .buildSameDeviceAuthorizationRequest(registeredClient, scope, aliasState, vpNonce, accessProfile);
+        return new SameDeviceRequest(request.openid4vpUrl(), request.requestId());
     }
 
     public WalletLogin start(RegisteredClient registeredClient, String scope, String state, String accessProfile) {

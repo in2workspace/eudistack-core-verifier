@@ -63,6 +63,14 @@ public class Constants {
     public static final String ACR_ESSENTIAL = "acr_essential";
     public static final String ACCESS_PROFILE = "access_profile";
     public static final String WALLET_AUTH_REQUEST = "wallet_auth_request";
+    /**
+     * Epoch second until which an expired wallet request (QR) of the login may be replaced by a new one of the
+     * same login (PRD EUD-296 AC-17): /authorize plus the method selection timeout.
+     */
+    public static final String LOGIN_RENEWABLE_UNTIL = "login_renewable_until";
+    /** The live same-device request of the login: its alias state and the id of its request object. */
+    public static final String SAME_DEVICE_ALIAS = "same_device_alias";
+    public static final String SAME_DEVICE_REQUEST_ID = "same_device_request_id";
     // EUD-252: browser-side close of a cross-device login (establishes the SSO session in the
     // browser that started the login, then redirects to the RP). Relative to the context path.
     public static final String LOGIN_COMPLETION_PATH = "/api/login/complete";

@@ -4,6 +4,7 @@ import com.google.common.base.Ticker;
 import com.google.common.cache.CacheBuilder;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.LoginMethods;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.WalletRequestResult;
+import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
 import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.shared.config.CacheStore;
@@ -35,6 +36,9 @@ import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
 import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_METHODS;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
+import static es.in2.vcverifier.shared.domain.util.Constants.SAME_DEVICE_ALIAS;
+import static es.in2.vcverifier.shared.domain.util.Constants.SAME_DEVICE_REQUEST_ID;
 import static es.in2.vcverifier.shared.domain.util.Constants.VP_NONCE;
 import static es.in2.vcverifier.shared.domain.util.Constants.WALLET_AUTH_REQUEST;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,13 +71,15 @@ class LoginMethodsWorkflowTest {
 
     private CacheStore<OAuth2AuthorizationRequest> cache;
     private final CacheStore<SameDeviceLogin> sameDeviceCache = new CacheStore<>(10, TimeUnit.MINUTES);
+    private final CacheStore<AuthorizationRequestJWT> requestObjectCache = new CacheStore<>(10, TimeUnit.MINUTES);
     private LoginMethodsWorkflow workflow;
 
     @BeforeEach
     void setUp() {
         cache = new CacheStore<>(10, TimeUnit.MINUTES);
         workflow = new LoginMethodsWorkflow(cache, registeredClientRepository,
-                new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig), sameDeviceCache);
+                new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig), sameDeviceCache,
+                requestObjectCache);
         lenient().when(backendConfig.getLoginTimeoutSeconds()).thenReturn(120L);
     }
 
@@ -239,6 +245,111 @@ class LoginMethodsWorkflowTest {
         verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
     }
 
+    // ---- startWallet: a new QR of the same login (PRD EUD-296 AC-17) ----
+
+    private static final String NEW_AUTH_REQUEST = "openid4vp://?client_id=verifier&request_uri=https://verifier/oid4vp/r/new";
+
+    @Test
+    void startWallet_expiredRequest_isReplacedByANewOneOfTheSameLogin() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(300).getEpochSecond(),
+                        SAME_DEVICE_ALIAS, "old-alias", SAME_DEVICE_REQUEST_ID, "old-request"),
+                Instant.now().minusSeconds(1));
+        sameDeviceCache.add("old-alias", new SameDeviceLogin(STATE));
+        requestObjectCache.add("old-request", new AuthorizationRequestJWT("old-jwt"));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+        when(authorizationRequestBuildWorkflow.buildAuthorizationRequest(any(), eq(SCOPE), eq(STATE), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", NEW_AUTH_REQUEST, "new", "new-nonce"));
+
+        WalletRequestResult result = workflow.startWallet(STATE, TENANT);
+
+        // A new request of the same login (same state), with the full login timeout again
+        assertThat(result).isInstanceOfSatisfying(WalletRequestResult.Created.class, created -> {
+            assertThat(created.authRequest()).isEqualTo(NEW_AUTH_REQUEST);
+            assertThat(created.expiresIn()).isBetween(119L, 120L);
+        });
+        // A new nonce: a presentation to the replaced request no longer matches
+        assertThat(cache.getIfPresent(STATE).getAdditionalParameters())
+                .containsEntry(VP_NONCE, "new-nonce")
+                .containsEntry(WALLET_AUTH_REQUEST, NEW_AUTH_REQUEST)
+                .doesNotContainKeys(SAME_DEVICE_ALIAS, SAME_DEVICE_REQUEST_ID);
+        // The same-device request of the replaced one carried the old nonce: dropped
+        assertThat(sameDeviceCache.getIfPresent("old-alias")).isNull();
+        assertThat(requestObjectCache.getIfPresent("old-request")).isNull();
+    }
+
+    @Test
+    void startWallet_renewedRequest_neverOutlivesTheRenewalWindow() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(60).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+        when(authorizationRequestBuildWorkflow.buildAuthorizationRequest(any(), any(), any(), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", NEW_AUTH_REQUEST, "new", "new-nonce"));
+
+        WalletRequestResult result = workflow.startWallet(STATE, TENANT);
+
+        assertThat(((WalletRequestResult.Created) result).expiresIn()).isBetween(59L, 60L);
+    }
+
+    @Test
+    void startWallet_renewedRequest_isReturnedAgainWhileItIsValid() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(300).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+        when(authorizationRequestBuildWorkflow.buildAuthorizationRequest(any(), any(), any(), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", NEW_AUTH_REQUEST, "new", "new-nonce"));
+
+        workflow.startWallet(STATE, TENANT);
+        WalletRequestResult second = workflow.startWallet(STATE, TENANT);
+
+        assertThat(((WalletRequestResult.Created) second).authRequest()).isEqualTo(NEW_AUTH_REQUEST);
+        verify(authorizationRequestBuildWorkflow, times(1)).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
+    @Test
+    void startWallet_expiredRequestWithTooLittleOfTheWindowLeft_isLoginNotFound() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        LOGIN_RENEWABLE_UNTIL,
+                        Instant.now().plusSeconds(LoginMethodsWorkflow.MIN_RENEWED_REQUEST_SECONDS - 1).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.startWallet(STATE, TENANT)).isInstanceOf(WalletRequestResult.LoginNotFound.class);
+        verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
+    @Test
+    void startWallet_expiredRequestOfALoginWithoutRenewalWindow_isLoginNotFound() {
+        // A login cached by the previous version: no window, no renewal
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce"),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.startWallet(STATE, TENANT)).isInstanceOf(WalletRequestResult.LoginNotFound.class);
+        verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
+    @Test
+    void startWallet_expiredMethodSelection_isNotRenewed() {
+        // No wallet request yet: the method selection expired, there is no QR to replace
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("x509", "wallet"),
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(300).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.startWallet(STATE, TENANT)).isInstanceOf(WalletRequestResult.LoginNotFound.class);
+        verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
+    @Test
+    void startWallet_expiredRequestOfAnotherTenant_isNotRenewed() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(300).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.startWallet(STATE, "sandbox")).isInstanceOf(WalletRequestResult.LoginNotFound.class);
+        verify(authorizationRequestBuildWorkflow, never()).buildAuthorizationRequest(any(), any(), any(), any());
+    }
+
     // ---- startSameDeviceWallet ----
 
     private static final String SAME_DEVICE_URL = "openid4vp://?client_id=verifier&request_uri=https://verifier/oid4vp/r/sd";
@@ -282,6 +393,68 @@ class LoginMethodsWorkflowTest {
         workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
 
         assertThat(aliasState.getAllValues()).doesNotHaveDuplicates().hasSize(2);
+    }
+
+    @Test
+    void startSameDeviceWallet_calledAgain_replacesThePreviousRequestAndInvalidatesIt() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "vp-nonce",
+                BROWSER_BINDING_HASH, "bind-hash"));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+        ArgumentCaptor<String> aliasState = ArgumentCaptor.forClass(String.class);
+        when(authorizationRequestBuildWorkflow.buildSameDeviceAuthorizationRequest(
+                any(), any(), aliasState.capture(), any(), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", SAME_DEVICE_URL, "sd-1", "vp-nonce"))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", SAME_DEVICE_URL, "sd-2", "vp-nonce"));
+        // The request objects the controller would have stored for each call
+        requestObjectCache.add("sd-1", new AuthorizationRequestJWT("jwt-1"));
+        requestObjectCache.add("sd-2", new AuthorizationRequestJWT("jwt-2"));
+
+        workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
+        workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
+
+        String first = aliasState.getAllValues().get(0);
+        String second = aliasState.getAllValues().get(1);
+        // Only the latest same-device request of the login can be answered
+        assertThat(sameDeviceCache.getIfPresent(first)).isNull();
+        assertThat(requestObjectCache.getIfPresent("sd-1")).isNull();
+        assertThat(sameDeviceCache.getIfPresent(second)).isEqualTo(new SameDeviceLogin(STATE));
+        assertThat(requestObjectCache.getIfPresent("sd-2")).isNotNull();
+        assertThat(cache.getIfPresent(STATE).getAdditionalParameters())
+                .containsEntry(SAME_DEVICE_ALIAS, second)
+                .containsEntry(SAME_DEVICE_REQUEST_ID, "sd-2");
+    }
+
+    @Test
+    void startSameDeviceWallet_afterTheQrExpired_renewsTheLoginRequestAndUsesItsNewNonce() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        BROWSER_BINDING_HASH, "bind-hash",
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(300).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+        when(registeredClientRepository.findByClientId(CLIENT_ID)).thenReturn(registeredClient());
+        when(authorizationRequestBuildWorkflow.buildAuthorizationRequest(any(), any(), any(), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", "openid4vp://new", "new", "new-nonce"));
+        when(authorizationRequestBuildWorkflow.buildSameDeviceAuthorizationRequest(
+                any(), any(), any(), eq("new-nonce"), any()))
+                .thenReturn(new AuthorizationRequestBuildWorkflow.Result("jwt", SAME_DEVICE_URL, "sd", "new-nonce"));
+
+        WalletRequestResult result = workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash");
+
+        assertThat(result).isInstanceOfSatisfying(WalletRequestResult.Created.class, created -> {
+            assertThat(created.authRequest()).isEqualTo(SAME_DEVICE_URL);
+            assertThat(created.expiresIn()).isBetween(119L, 120L);
+        });
+    }
+
+    @Test
+    void startSameDeviceWallet_afterTheRenewalWindow_isLoginNotFound() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST, VP_NONCE, "old-nonce",
+                        BROWSER_BINDING_HASH, "bind-hash",
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().minusSeconds(1).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.startSameDeviceWallet(STATE, TENANT, "bind-hash"))
+                .isInstanceOf(WalletRequestResult.LoginNotFound.class);
+        verify(authorizationRequestBuildWorkflow, never()).buildSameDeviceAuthorizationRequest(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -353,7 +526,8 @@ class LoginMethodsWorkflowTest {
                     .ticker(ticker)
                     .build());
             workflow = new LoginMethodsWorkflow(cache, registeredClientRepository,
-                    new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig), sameDeviceCache);
+                    new WalletLoginWorkflow(authorizationRequestBuildWorkflow, backendConfig), sameDeviceCache,
+                    requestObjectCache);
         }
 
         @Test
