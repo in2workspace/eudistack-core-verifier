@@ -133,6 +133,25 @@ class LoginMethodsWorkflowTest {
         assertThat(workflow.loginMethods(STATE, TENANT)).isEmpty();
     }
 
+    @Test
+    void loginMethods_qrExpiredWhileTheMethodSelectionLasts_stillReturnsThem() {
+        // The person may change to another method after the QR expired (PRD EUD-296 AC-17)
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("x509", "wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST,
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(120).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.loginMethods(STATE, TENANT)).contains(new LoginMethods(List.of("x509", "wallet"), null));
+    }
+
+    @Test
+    void loginMethods_qrAndMethodSelectionBothExpired_isEmpty() {
+        cacheLogin(Map.of(LOGIN_METHODS, List.of("x509", "wallet"), WALLET_AUTH_REQUEST, AUTH_REQUEST,
+                        LOGIN_RENEWABLE_UNTIL, Instant.now().minusSeconds(1).getEpochSecond()),
+                Instant.now().minusSeconds(1));
+
+        assertThat(workflow.loginMethods(STATE, TENANT)).isEmpty();
+    }
+
     // ---- startWallet ----
 
     @Test

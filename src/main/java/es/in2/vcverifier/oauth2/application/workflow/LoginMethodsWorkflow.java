@@ -4,6 +4,7 @@ import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
 import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.domain.model.LoginMethod;
+import es.in2.vcverifier.shared.domain.util.LoginLifetime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
@@ -270,9 +271,10 @@ public class LoginMethodsWorkflow {
                 && renewableUntil.longValue() - Instant.now().getEpochSecond() >= MIN_RENEWED_REQUEST_SECONDS;
     }
 
+    /** A login still open for choosing the method, even when its wallet request has expired. */
     private Optional<OAuth2AuthorizationRequest> openLogin(String state, String tenant) {
         return loginOfTenant(state, tenant).filter(login -> {
-            if (secondsLeft(login) > 0) {
+            if (LoginLifetime.isOpenForMethodChoice(login.getAdditionalParameters(), Instant.now().getEpochSecond())) {
                 return true;
             }
             log.debug("event=login_expired clientId={}", sanitize(login.getClientId()));

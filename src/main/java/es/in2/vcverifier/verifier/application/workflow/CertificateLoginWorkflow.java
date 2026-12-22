@@ -9,6 +9,7 @@ import es.in2.vcverifier.shared.domain.model.CertificateIdentity;
 import es.in2.vcverifier.shared.domain.model.ClientCertificate;
 import es.in2.vcverifier.shared.domain.model.LoginMethod;
 import es.in2.vcverifier.shared.domain.port.AuditTrailPort;
+import es.in2.vcverifier.shared.domain.util.LoginLifetime;
 import es.in2.vcverifier.sso.application.workflow.SsoLoginCompletionWorkflow;
 import es.in2.vcverifier.sso.domain.exception.LoginCompletionUnavailableException;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
@@ -37,7 +38,6 @@ import static es.in2.vcverifier.shared.domain.util.Constants.ACR_ESSENTIAL;
 import static es.in2.vcverifier.shared.domain.util.Constants.ACR_REQUESTED;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUDIT_CORRELATION_ID;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
-import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_METHODS;
 import static es.in2.vcverifier.shared.domain.util.LogSanitizer.sanitize;
 
@@ -139,8 +139,8 @@ public class CertificateLoginWorkflow {
         }
         Map<String, Object> parameters = login.getAdditionalParameters();
         boolean open = Objects.equals(parameters.get(AUTHORIZE_TENANT), tenant)
-                && parameters.get(EXPIRATION) instanceof Number expiration
-                && clock.instant().getEpochSecond() < expiration.longValue()
+                // Still open after its QR expired, while the method selection lasts (PRD EUD-296 AC-17)
+                && LoginLifetime.isOpenForMethodChoice(parameters, clock.instant().getEpochSecond())
                 && parameters.get(LOGIN_METHODS) instanceof List<?> methods
                 && methods.contains(LoginMethod.X509.value());
         if (!open) {

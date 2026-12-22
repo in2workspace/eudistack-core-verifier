@@ -10,6 +10,7 @@ import es.in2.vcverifier.shared.domain.exception.JWTClaimMissingException;
 import es.in2.vcverifier.shared.domain.exception.JWTParsingException;
 import es.in2.vcverifier.shared.domain.exception.JWTVerificationException;
 import es.in2.vcverifier.shared.domain.util.AuthorizationResponseUri;
+import es.in2.vcverifier.shared.domain.util.LoginLifetime;
 import es.in2.vcverifier.oauth2.domain.exception.LevelNotMetException;
 import es.in2.vcverifier.oauth2.domain.exception.LoginTimeoutException;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationCodeData;
@@ -333,8 +334,8 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
         }
         Map<String, Object> parameters = login.getAdditionalParameters();
         if (!Objects.equals(parameters.get(AUTHORIZE_TENANT), tenant)
-                || !(parameters.get(EXPIRATION) instanceof Number expiration)
-                || Instant.now().getEpochSecond() >= expiration.longValue()) {
+                // Still open after its QR expired, while the method selection lasts (PRD EUD-296 AC-17)
+                || !LoginLifetime.isOpenForMethodChoice(parameters, Instant.now().getEpochSecond())) {
             log.warn("event=certificate_login_not_open clientId={}", sanitize(login.getClientId()));
             return Optional.empty();
         }

@@ -59,6 +59,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
 import static es.in2.vcverifier.shared.domain.util.Constants.X_TENANT_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -649,13 +650,19 @@ class CertificateLoginIT {
         return objectMapper.readTree(result.getResponse().getContentAsString());
     }
 
-    /** The login stays in the pending cache after expiring, as it does for the retention margin. */
+    /**
+     * The login stays in the pending cache after expiring, as it does for the retention margin. The method
+     * selection ends both the current step and the time to choose or renew a method.
+     */
     private void expireOnTheMethodSelection(Login login) {
         OAuth2AuthorizationRequest open = pendingLogins.getIfPresent(login.state());
         assertThat(open).as("pending login of %s", login.state()).isNotNull();
+        long expired = Instant.now().minusSeconds(600).getEpochSecond();
         pendingLogins.add(login.state(), OAuth2AuthorizationRequest.from(open)
-                .additionalParameters(parameters -> parameters.put(EXPIRATION,
-                        Instant.now().minusSeconds(600).getEpochSecond()))
+                .additionalParameters(parameters -> {
+                    parameters.put(EXPIRATION, expired);
+                    parameters.put(LOGIN_RENEWABLE_UNTIL, expired);
+                })
                 .build());
     }
 
