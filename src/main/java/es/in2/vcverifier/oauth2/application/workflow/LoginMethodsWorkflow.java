@@ -102,21 +102,8 @@ public class LoginMethodsWorkflow {
         }
 
         AtomicReference<OAuth2AuthorizationRequest> replaced = new AtomicReference<>();
-        OAuth2AuthorizationRequest login = cacheStoreForOAuth2AuthorizationRequest.compute(state, (key, current) -> {
-            if (current == null) {
-                return null;
-            }
-            if (secondsLeft(current) > 0) {
-                return current.getAdditionalParameters().containsKey(WALLET_AUTH_REQUEST)
-                        ? current
-                        : withWalletRequest(current, registeredClient, state);
-            }
-            if (!isRenewable(current)) {
-                return current;
-            }
-            replaced.set(current);
-            return withRenewedWalletRequest(current, registeredClient, state);
-        });
+        OAuth2AuthorizationRequest login = cacheStoreForOAuth2AuthorizationRequest.compute(state,
+                (key, current) -> currentWalletRequest(current, registeredClient, state, replaced));
         if (replaced.get() != null) {
             dropSameDeviceRequest(replaced.get());
         }
@@ -125,6 +112,29 @@ public class LoginMethodsWorkflow {
             return new WalletRequestResult.LoginNotFound();
         }
         return new WalletRequestResult.Created(authRequest, secondsLeft(login));
+    }
+
+    /**
+     * The login as it must be stored for {@link #startWallet}: an open login keeps its wallet request or gets
+     * its first one; an expired but renewable login gets a new one, and the login it replaces goes into
+     * {@code replaced}; anything else is left as it is.
+     */
+    private OAuth2AuthorizationRequest currentWalletRequest(OAuth2AuthorizationRequest current,
+                                                            RegisteredClient registeredClient, String state,
+                                                            AtomicReference<OAuth2AuthorizationRequest> replaced) {
+        if (current == null) {
+            return null;
+        }
+        if (secondsLeft(current) > 0) {
+            return current.getAdditionalParameters().containsKey(WALLET_AUTH_REQUEST)
+                    ? current
+                    : withWalletRequest(current, registeredClient, state);
+        }
+        if (!isRenewable(current)) {
+            return current;
+        }
+        replaced.set(current);
+        return withRenewedWalletRequest(current, registeredClient, state);
     }
 
     /**
