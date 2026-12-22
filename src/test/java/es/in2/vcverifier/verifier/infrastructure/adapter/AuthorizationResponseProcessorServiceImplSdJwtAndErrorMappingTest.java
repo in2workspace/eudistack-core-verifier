@@ -78,6 +78,7 @@ import java.util.Set;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUDIT_CORRELATION_ID;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
 import static es.in2.vcverifier.shared.domain.util.Constants.VP_NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -659,6 +660,28 @@ class AuthorizationResponseProcessorServiceImplSdJwtAndErrorMappingTest {
     @Test
     void issueCodeForCertificateLogin_expiredLogin_isEmptyAndIssuesNoCode() {
         givenLogin(certificateLogin(TENANT, Instant.now().minusSeconds(1).getEpochSecond()));
+
+        assertTrue(service.issueCodeForCertificateLogin(STATE, TENANT, certificateAuthentication()).isEmpty());
+        verify(codeCache, never()).add(any(), any());
+    }
+
+    @Test
+    void issueCodeForCertificateLogin_qrExpiredWhileTheMethodSelectionLasts_issuesTheCode() {
+        // The wallet request expired, but the person changed to the certificate in time (PRD EUD-296 AC-17)
+        givenLogin(baseRequest().additionalParameters(Map.of(NONCE, "client-nonce", AUTHORIZE_TENANT, TENANT,
+                EXPIRATION, Instant.now().minusSeconds(1).getEpochSecond(),
+                LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(120).getEpochSecond())).build());
+        givenRegisteredClient();
+        givenCodeIssuance();
+
+        assertTrue(service.issueCodeForCertificateLogin(STATE, TENANT, certificateAuthentication()).isPresent());
+    }
+
+    @Test
+    void issueCodeForCertificateLogin_qrAndMethodSelectionBothExpired_isEmptyAndIssuesNoCode() {
+        givenLogin(baseRequest().additionalParameters(Map.of(NONCE, "client-nonce", AUTHORIZE_TENANT, TENANT,
+                EXPIRATION, Instant.now().minusSeconds(1).getEpochSecond(),
+                LOGIN_RENEWABLE_UNTIL, Instant.now().minusSeconds(1).getEpochSecond())).build());
 
         assertTrue(service.issueCodeForCertificateLogin(STATE, TENANT, certificateAuthentication()).isEmpty());
         verify(codeCache, never()).add(any(), any());

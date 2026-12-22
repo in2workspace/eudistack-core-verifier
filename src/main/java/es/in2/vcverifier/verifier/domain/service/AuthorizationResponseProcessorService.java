@@ -22,6 +22,16 @@ public interface AuthorizationResponseProcessorService {
     AuthResponseResult handleAuthResponse(String state, String vpToken, String tenant);
 
     /**
+     * Consumes the open login of {@code state} because the wallet answered with an Authorization Error
+     * Response (OpenID4VP 1.0 section 8.5) instead of a VP, and builds the OAuth error response for the
+     * Relying Party. No code is issued. The wallet's text is never echoed: its error code is mapped to an
+     * RFC 6749 section 4.1.2.1 code ({@code access_denied} when it is not one of them).
+     *
+     * @return {@code redirectUrl} is the Relying Party error URL; {@code authorizationCode} is {@code null}
+     */
+    AuthResponseResult handleWalletError(String state, String walletError, String tenant);
+
+    /**
      * Issues an authorization code directly for an already-authenticated SSO-reused session — no VP
      * or certificate is presented again. Mirrors the code-issuance tail of {@link #handleAuthResponse},
      * using the authentication snapshot captured at the original establishment.

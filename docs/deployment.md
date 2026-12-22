@@ -93,7 +93,7 @@ No se usan perfiles de Spring (`application-prod.yaml`, etc.).
 | --- | --- | --- |
 | Access token TTL | 3600 segundos (1h) | Expiracion del access_token |
 | ID token TTL | 60 segundos | Expiracion del id_token |
-| Login timeout | 120 segundos | Timeout del flujo QR login (SSE) |
+| Login timeout | 300 segundos (5 min; `VERIFIER_OAUTH2_LOGIN_TIMEOUT_SECONDS`) | Timeout del flujo QR login (SSE) |
 | Nonce obligatorio | `true` | Nonce requerido en authorization request |
 
 ---
@@ -496,7 +496,7 @@ VERIFIER_FRONTEND_PORTALURL=https://portal.midominio.com
 
 | Limitacion | Workaround | Solucion propuesta |
 | --- | --- | --- |
-| TTLs hardcodeados (access_token 1h, id_token 60s, login 120s) | Rebuild | Externalizar a `application.yaml` como properties |
+| TTLs hardcodeados (access_token 1h, id_token 60s, login 300s) | Rebuild | Externalizar a `application.yaml` como properties |
 | Solo un trust framework (`DOME`) | - | Soporte multi-trust-framework |
 | Client registry refresh solo cada 30 min | Reiniciar contenedor | Endpoint de refresh manual |
 | Anadir un context URL nuevo para schemas requiere codigo | Rebuild con nueva entrada en `CONTEXT_MAP` | Registry de context-to-schema configurable via YAML |

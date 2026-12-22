@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_COMPLETION_PATH;
+import static es.in2.vcverifier.shared.domain.util.Constants.RESPONSE_CODE_PARAM;
 
 /**
  * EUD-252: closes a cross-device SSO login in the browser that started it.
@@ -34,6 +35,10 @@ import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_COMPLETION_PA
  * notified over SSE — calls the close endpoint with that handle plus its {@code __Host-sso-tx}
  * browser-binding cookie. Only a matching browser gets the SSO session and the code; anyone else
  * who learnt the public {@code state} gets {@code access_denied} and the code is invalidated.
+ *
+ * <p>The same-device flow (OpenID4VP 1.0 section 8.2, HAIP 1.0 section 5.1) reuses this mechanism: the
+ * one-time handle is the {@code response_code} the wallet receives inside {@code redirect_uri}, and
+ * the wallet's browser must present it together with the binding cookie of the login.
  */
 @Slf4j
 @Service
@@ -81,6 +86,54 @@ public class SsoLoginCompletionWorkflow {
         if (bindingHash == null || bindingHash.isBlank()) {
             return result.redirectUrl();
         }
+        return parkLogin(tenant, result, holderSubject, correlationId, "h");
+    }
+
+    /**
+     * Same-device flow: the {@code redirect_uri} the Response URI returns to the wallet. It points to the
+     * close endpoint of this tenant host and carries the {@code response_code} (fresh, 256-bit, single use,
+     * short TTL). The login is ALWAYS parked: without a browser binding there is nothing that could stop
+     * a session fixation, so the login fails closed and the code is revoked.
+     *
+     * @param holderSubject see {@link #resolveBrowserRedirect}
+     * @throws LoginCompletionUnavailableException if the login is not bound or cannot be parked
+     */
+    public String resolveSameDeviceRedirect(String tenant, AuthResponseResult result, Supplier<String> holderSubject,
+                                            String correlationId) {
+        if (result.browserBindingHash() == null || result.browserBindingHash().isBlank()) {
+            throw failClosed(tenant, result, correlationId);
+        }
+        return parkLogin(tenant, result, holderSubject, correlationId, RESPONSE_CODE_PARAM);
+    }
+
+    /**
+     * Same-device flow, wallet error response: the {@code redirect_uri} for the wallet that takes the
+     * browser back to the Relying Party with the OAuth error. It also goes through the close endpoint, so
+     * only the browser that started the login can use it. No code was issued and no SSO session is set.
+     *
+     * @param result built from the wallet's error: {@code redirectUrl} is the RP error URL, no code
+     * @throws LoginCompletionUnavailableException if the login is not bound or cannot be parked
+     */
+    public String resolveSameDeviceErrorRedirect(String tenant, AuthResponseResult result, String correlationId) {
+        String bindingHash = result.browserBindingHash();
+        String baseUrl = result.authorizationServerBaseUrl();
+        if (bindingHash == null || bindingHash.isBlank() || baseUrl == null || baseUrl.isBlank()) {
+            throw failClosed(tenant, result, correlationId);
+        }
+        try {
+            String handle = registerPendingLogin(new PendingSsoLogin(
+                    tenant, null, result.clientId(), result.authentication(), result.redirectUrl(),
+                    result.redirectUri(), result.state(), bindingHash, null, false, baseUrl));
+            return baseUrl + LOGIN_COMPLETION_PATH + "?" + RESPONSE_CODE_PARAM + "=" + handle;
+        } catch (RuntimeException e) {
+            log.error("event=login_completion_register_failed tenant={} error={}", tenant, e.getClass().getSimpleName());
+            throw failClosed(tenant, result, correlationId);
+        }
+    }
+
+    private String parkLogin(String tenant, AuthResponseResult result, Supplier<String> holderSubject,
+                             String correlationId, String handleParam) {
+        String bindingHash = result.browserBindingHash();
         String baseUrl = result.authorizationServerBaseUrl();
         if (baseUrl == null || baseUrl.isBlank()) {
             throw failClosed(tenant, result, correlationId);
@@ -123,7 +176,7 @@ public class SsoLoginCompletionWorkflow {
             log.error("event=login_completion_register_failed tenant={} error={}", tenant, e.getClass().getSimpleName());
             throw failClosed(tenant, result, correlationId);
         }
-        return baseUrl + LOGIN_COMPLETION_PATH + "?h=" + handle;
+        return baseUrl + LOGIN_COMPLETION_PATH + "?" + handleParam + "=" + handle;
     }
 
     /**

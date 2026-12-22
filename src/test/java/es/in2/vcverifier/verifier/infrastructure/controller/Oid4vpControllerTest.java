@@ -2,6 +2,7 @@ package es.in2.vcverifier.verifier.infrastructure.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
+import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.oauth2.infrastructure.adapter.SseEmitterStore;
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
@@ -13,12 +14,12 @@ import es.in2.vcverifier.sso.domain.port.SsoAuditPort;
 import es.in2.vcverifier.verifier.domain.model.AuthResponseResult;
 import es.in2.vcverifier.verifier.domain.service.AuthorizationResponseProcessorService;
 import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.Spy;
@@ -29,13 +30,13 @@ import java.util.Base64;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class Oid4vpControllerTest {
 
-    @InjectMocks
     private Oid4vpController oid4vpController;
 
     @Mock
@@ -48,6 +49,9 @@ class Oid4vpControllerTest {
     private SsoLoginCompletionWorkflow ssoLoginCompletionWorkflow;
 
     @Mock
+    private CacheStore<SameDeviceLogin> cacheStoreForSameDeviceLogin;
+
+    @Mock
     private SseEmitterStore sseEmitterStore;
 
     @Mock
@@ -58,6 +62,14 @@ class Oid4vpControllerTest {
 
     @Mock
     private HttpServletRequest request;
+
+    @BeforeEach
+    void setUp() {
+        // Built by hand: both caches have the same erased type, so @InjectMocks could not tell them apart.
+        oid4vpController = new Oid4vpController(cacheStoreForAuthorizationRequestJWT,
+                authorizationResponseProcessorService, ssoLoginCompletionWorkflow, cacheStoreForSameDeviceLogin,
+                sseEmitterStore, ssoAuditPort, objectMapper);
+    }
 
 
 
@@ -121,7 +133,7 @@ class Oid4vpControllerTest {
                 .thenReturn("https://tenant-a.example.com/verifier/api/login/complete?h=one-time-handle");
 
         // When
-        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, request);
+        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request);
 
         // Then: the wallet's tenant is checked by the processor; the browser gets the workflow's URL
         verify(sseEmitterStore).send(STATE, "https://tenant-a.example.com/verifier/api/login/complete?h=one-time-handle");
@@ -138,7 +150,7 @@ class Oid4vpControllerTest {
                 .thenReturn("url");
 
         // When
-        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, request);
+        oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request);
 
         // Then: the subject is read from the VP token payload
         assertEquals("test-holder", subject.getValue().get());
@@ -156,7 +168,7 @@ class Oid4vpControllerTest {
                 .thenReturn("url");
 
         // When
-        oid4vpController.handleAuthResponse(STATE, vpTokenNoSub, request);
+        oid4vpController.handleAuthResponse(STATE, vpTokenNoSub, null, request);
 
         // Then: the workflow is the one deciding what an unusable subject means (B5)
         Supplier<String> holderSubject = subject.getValue();
@@ -174,7 +186,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         Supplier<String> holderSubject = subject.getValue();
         assertThrows(IllegalStateException.class, holderSubject::get);
@@ -193,7 +205,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         assertEquals("holder-kb", subject.getValue().get());
     }
@@ -209,7 +221,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         Supplier<String> holderSubject = subject.getValue();
         assertThrows(IllegalStateException.class, holderSubject::get);
@@ -229,7 +241,7 @@ class Oid4vpControllerTest {
         when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), subject.capture(), anyString()))
                 .thenReturn("url");
 
-        oid4vpController.handleAuthResponse(STATE, vpToken, request);
+        oid4vpController.handleAuthResponse(STATE, vpToken, null, request);
 
         Supplier<String> holderSubject = subject.getValue();
         IllegalStateException ex = assertThrows(IllegalStateException.class, holderSubject::get);
@@ -250,7 +262,7 @@ class Oid4vpControllerTest {
 
         // When / Then: fail closed
         assertThrows(LoginCompletionUnavailableException.class,
-                () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, request));
+                () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request));
         verify(sseEmitterStore).sendValidationFailed(eq(STATE), eq("LOGIN_COMPLETION_UNAVAILABLE"), anyString());
         verify(sseEmitterStore, never()).send(anyString(), anyString());
     }
@@ -262,9 +274,95 @@ class Oid4vpControllerTest {
                 .thenThrow(new IllegalStateException("vp invalid"));
 
         // When / Then (ES-01)
-        assertThrows(IllegalStateException.class, () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, request));
+        assertThrows(IllegalStateException.class, () -> oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request));
         verify(ssoAuditPort).publish(argThat(e -> e.getEventType() == SsoAuditEvent.EventType.SSO_ESTABLISH_FAILED));
         verifyNoInteractions(sseEmitterStore, ssoLoginCompletionWorkflow);
+    }
+
+    // ---- same-device (OID4VP 1.0 section 8.2, HAIP 1.0 section 5.1) ----
+
+    private static final String ALIAS = "same-device-alias-state";
+    private static final String CLOSE_URL = "https://tenant-a.example.com/verifier/api/login/complete?response_code=rc";
+
+    @Test
+    void handleAuthResponse_crossDevice_answersAnEmptyOkAndNotifiesTheLoginTab() {
+        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
+        when(authorizationResponseProcessorService.handleAuthResponse(STATE, VP_TOKEN, "tenant-a")).thenReturn(result("h"));
+        when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(any(), any(), any(), anyString())).thenReturn("close-url");
+
+        var response = oid4vpController.handleAuthResponse(STATE, VP_TOKEN, null, request);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertNull(response.getBody());
+        verify(sseEmitterStore).send(STATE, "close-url");
+        verify(ssoLoginCompletionWorkflow, never()).resolveSameDeviceRedirect(any(), any(), any(), anyString());
+    }
+
+    @Test
+    void handleAuthResponse_sameDevice_answersJsonRedirectUriAndDoesNotPutTheCodeOnSse() {
+        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
+        when(cacheStoreForSameDeviceLogin.remove(ALIAS)).thenReturn(new SameDeviceLogin(STATE));
+        AuthResponseResult result = result("bind-hash");
+        // The login is processed under ITS state, not under the alias the wallet answered with
+        when(authorizationResponseProcessorService.handleAuthResponse(STATE, VP_TOKEN, "tenant-a")).thenReturn(result);
+        when(ssoLoginCompletionWorkflow.resolveSameDeviceRedirect(eq("tenant-a"), eq(result), any(), anyString()))
+                .thenReturn(CLOSE_URL);
+
+        var response = oid4vpController.handleAuthResponse(ALIAS, VP_TOKEN, null, request);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(org.springframework.http.MediaType.APPLICATION_JSON, response.getHeaders().getContentType());
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        assertEquals(CLOSE_URL, response.getBody().redirectUri());
+        verifyNoInteractions(sseEmitterStore);
+        verify(ssoLoginCompletionWorkflow, never()).resolveBrowserRedirect(any(), any(), any(), anyString());
+    }
+
+    @Test
+    void handleAuthResponse_sameDeviceLoginCannotBeBound_failsClosedAndNotifiesTheLoginTab() {
+        when(cacheStoreForSameDeviceLogin.remove(ALIAS)).thenReturn(new SameDeviceLogin(STATE));
+        when(authorizationResponseProcessorService.handleAuthResponse(eq(STATE), eq(VP_TOKEN), any()))
+                .thenReturn(result(null));
+        when(ssoLoginCompletionWorkflow.resolveSameDeviceRedirect(any(), any(), any(), anyString()))
+                .thenThrow(new LoginCompletionUnavailableException("unavailable"));
+
+        assertThrows(LoginCompletionUnavailableException.class,
+                () -> oid4vpController.handleAuthResponse(ALIAS, VP_TOKEN, null, request));
+        verify(sseEmitterStore).sendValidationFailed(eq(STATE), eq("LOGIN_COMPLETION_UNAVAILABLE"), anyString());
+        verify(sseEmitterStore, never()).send(anyString(), anyString());
+    }
+
+    @Test
+    void handleAuthResponse_sameDeviceWalletError_answersRedirectUriBackThroughTheCloseEndpoint() {
+        when(request.getAttribute(TenantDomainFilter.TENANT_ATTRIBUTE)).thenReturn("tenant-a");
+        when(cacheStoreForSameDeviceLogin.remove(ALIAS)).thenReturn(new SameDeviceLogin(STATE));
+        AuthResponseResult errorResult = new AuthResponseResult(null, "https://rp.example.com/cb?error=access_denied",
+                "https://rp.example.com/cb", STATE, "client-a", null, "bind-hash", "https://tenant-a.example.com/verifier");
+        when(authorizationResponseProcessorService.handleWalletError(STATE, "access_denied", "tenant-a")).thenReturn(errorResult);
+        when(ssoLoginCompletionWorkflow.resolveSameDeviceErrorRedirect(eq("tenant-a"), eq(errorResult), anyString()))
+                .thenReturn(CLOSE_URL);
+
+        var response = oid4vpController.handleAuthResponse(ALIAS, null, "access_denied", request);
+
+        assertEquals(CLOSE_URL, response.getBody().redirectUri());
+        verify(authorizationResponseProcessorService, never()).handleAuthResponse(any(), any(), any());
+        verifyNoInteractions(sseEmitterStore);
+    }
+
+    @Test
+    void handleAuthResponse_walletErrorOnACrossDeviceRequest_isStillRejectedAsBefore() {
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> oid4vpController.handleAuthResponse(STATE, null, "access_denied", request));
+        verifyNoInteractions(authorizationResponseProcessorService, ssoLoginCompletionWorkflow);
+    }
+
+    @Test
+    void handleAuthResponse_sameDeviceWithNeitherVpTokenNorError_isRejected() {
+        when(cacheStoreForSameDeviceLogin.remove(ALIAS)).thenReturn(new SameDeviceLogin(STATE));
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> oid4vpController.handleAuthResponse(ALIAS, " ", null, request));
     }
 
     private static AuthResponseResult result(String bindingHash) {

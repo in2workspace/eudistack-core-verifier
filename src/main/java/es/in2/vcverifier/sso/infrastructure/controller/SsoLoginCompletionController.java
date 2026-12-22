@@ -43,15 +43,19 @@ public class SsoLoginCompletionController {
     private final SsoSessionAuthenticationSuccessHandler ssoSessionHandler;
 
     @Operation(
-            summary = "Complete a cross-device SSO login in the browser that started it",
-            description = "One-time URL delivered over the login SSE stream. Verifies the browser-binding "
-                    + "cookie set at /authorize, establishes the SSO session and redirects to the RP.")
+            summary = "Complete a wallet login in the browser that started it",
+            description = "One-time URL delivered over the login SSE stream (cross-device, parameter h) or in the "
+                    + "redirect_uri returned to the wallet (same-device, parameter response_code). Verifies the "
+                    + "browser-binding cookie set at /authorize, establishes the SSO session and redirects to the RP.")
     @ApiResponse(responseCode = "302", description = "Redirect to the RP: code on success, error=access_denied otherwise")
     @ApiResponse(responseCode = "400", description = "Unknown, expired or already used handle")
     @GetMapping("/complete")
     public void complete(
             @Parameter(description = "One-time login completion handle", required = true)
             @RequestParam(name = "h", required = false) String handle,
+            @Parameter(description = "Same-device return: the response_code the wallet received in redirect_uri "
+                    + "(OpenID4VP 1.0 section 8.2). Takes the place of h")
+            @RequestParam(name = "response_code", required = false) String responseCode,
             HttpServletRequest request,
             HttpServletResponse response) throws IOException {
 
@@ -61,7 +65,8 @@ public class SsoLoginCompletionController {
         String browserBindingValue = ssoBrowserBindingCookie.readValue(request).orElse(null);
         String tenant = TenantDomainFilter.getCurrentTenant(request);
 
-        switch (ssoLoginCompletionWorkflow.complete(handle, browserBindingValue, tenant)) {
+        String oneTimeValue = responseCode != null && !responseCode.isBlank() ? responseCode : handle;
+        switch (ssoLoginCompletionWorkflow.complete(oneTimeValue, browserBindingValue, tenant)) {
             case SsoLoginCompletionWorkflow.Outcome.Completed(PendingSsoLogin login) -> {
                 if (login.ssoEligible()) {
                     establishSsoSession(request, response, login);

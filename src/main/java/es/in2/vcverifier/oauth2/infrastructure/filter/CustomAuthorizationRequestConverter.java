@@ -66,6 +66,7 @@ import static es.in2.vcverifier.shared.domain.util.Constants.AUDIT_CORRELATION_I
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
 import static es.in2.vcverifier.shared.domain.util.Constants.CLIENT_SETTING_LOGIN_METHODS;
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_METHODS;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
 import static es.in2.vcverifier.shared.domain.util.Constants.UNMET_AUTHENTICATION_REQUIREMENTS;
 import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
 import static es.in2.vcverifier.shared.domain.util.Constants.CLIENT_ID;
@@ -739,12 +740,14 @@ public class CustomAuthorizationRequestConverter implements AuthenticationConver
                 .authorizationUri(authorizationContext.issuer());
 
         Map<String, Object> additionalParameters = new HashMap<>();
+        Instant now = Instant.now();
         if (walletLogin != null) {
             walletLogin.addTo(additionalParameters);
         } else {
-            additionalParameters.put(EXPIRATION,
-                    Instant.now().plusSeconds(loginSelectionTimeoutSeconds).getEpochSecond());
+            additionalParameters.put(EXPIRATION, now.plusSeconds(loginSelectionTimeoutSeconds).getEpochSecond());
         }
+        // An expired QR of this login can be replaced by a new one until then (LoginMethodsWorkflow.startWallet).
+        additionalParameters.put(LOGIN_RENEWABLE_UNTIL, now.plusSeconds(loginSelectionTimeoutSeconds).getEpochSecond());
 
         putIfNotBlank(additionalParameters, NONCE, authorizationContext.clientNonce());
         putIfNotBlank(additionalParameters, PkceParameterNames.CODE_CHALLENGE, authorizationContext.codeChallenge());

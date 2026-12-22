@@ -89,7 +89,9 @@ public class RateLimitFilter implements Filter {
         return path.startsWith("/oidc/token")
                 || path.startsWith("/oid4vp/auth-response")
                 || path.startsWith("/oidc/authorize")
-                || path.equals("/api/login/certificate");
+                || path.equals("/api/login/certificate")
+                // Each call signs a request object: same budget as the other endpoints that sign or verify.
+                || path.equals("/api/login/wallet/same-device");
     }
 
     private boolean isRateLimited(String clientIp, Cache<String, AtomicInteger> buckets, int limit) {

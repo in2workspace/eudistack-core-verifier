@@ -45,6 +45,7 @@ import java.net.http.HttpResponse;
 import java.security.PublicKey;
 import es.in2.vcverifier.shared.domain.model.LoginMethod;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,6 +53,7 @@ import java.util.Set;
 import static es.in2.vcverifier.shared.domain.util.Constants.AUDIT_CORRELATION_ID;
 import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
 import static es.in2.vcverifier.shared.domain.util.Constants.CLIENT_SETTING_LOGIN_PAGE_URI;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
 import static es.in2.vcverifier.shared.domain.util.Constants.REQUEST_URI;
 import static es.in2.vcverifier.shared.domain.util.Constants.STATE_MAX_LENGTH;
 import static org.junit.jupiter.api.Assertions.*;
@@ -778,6 +780,11 @@ class CustomAuthorizationRequestConverterTest {
         assertEquals(codeChallengeMethod, addl.get(PkceParameterNames.CODE_CHALLENGE_METHOD));
         assertInstanceOf(String.class, addl.get(AUDIT_CORRELATION_ID));
         assertEquals(List.of(addl.get(AUDIT_CORRELATION_ID)), auditTrail.correlationIds());
+        // A new QR of the same login can be asked for until the method-selection time ends
+        long renewableUntil = assertInstanceOf(Long.class, addl.get(LOGIN_RENEWABLE_UNTIL));
+        long expected = Instant.now().plusSeconds(loginSelectionTimeoutSeconds).getEpochSecond();
+        assertTrue(renewableUntil >= expected - 2 && renewableUntil <= expected,
+                "renewable until " + renewableUntil + ", expected about " + expected);
     }
 
     @Test

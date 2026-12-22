@@ -7,6 +7,8 @@ import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.Wallet
 import es.in2.vcverifier.shared.config.LoginApi;
 import es.in2.vcverifier.shared.config.LoginApiProblems;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.sso.application.service.HashingService;
+import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -32,6 +34,8 @@ public class LoginMethodsController {
 
 
     private final LoginMethodsWorkflow loginMethodsWorkflow;
+    private final SsoBrowserBindingCookie ssoBrowserBindingCookie;
+    private final HashingService hashingService;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record LoginMethodsResponse(
@@ -76,7 +80,42 @@ public class LoginMethodsController {
             case WalletRequestResult.LoginNotFound _ -> loginNotFound(request);
             case WalletRequestResult.MethodNotOffered _ -> error(HttpStatus.CONFLICT, "method_not_offered",
                     "Method not offered", "This login does not offer the wallet.", request);
+            case WalletRequestResult.BindingRejected _ -> bindingRejected(request);
         };
+    }
+
+    @Operation(summary = "Create the same-device wallet request of an open login",
+            description = "Creates a second OID4VP request for the login, for the person who opens the wallet "
+                    + "on this device (OpenID4VP 1.0 section 8.2, HAIP 1.0 section 5.1). The QR request of the "
+                    + "login is not changed. After the wallet answers, it sends the browser back to the Verifier "
+                    + "with a response_code. Needs the browser-binding cookie of the login, so call it with "
+                    + "credentials. Each call returns a new request. The first request answered completes the "
+                    + "login and the others stop working.")
+    @ApiResponse(responseCode = "200", description = "Same-device wallet request, to open in the wallet on this device")
+    @ApiResponse(responseCode = "400", description = "The state parameter is missing")
+    @ApiResponse(responseCode = "403", description = "The request has no valid browser-binding cookie for this login")
+    @ApiResponse(responseCode = "404", description = "No open login for this state in the tenant")
+    @ApiResponse(responseCode = "409", description = "The login does not offer the wallet method")
+    @PostMapping("/wallet/same-device")
+    public ResponseEntity<Object> walletSameDevice(
+            @Parameter(description = "The state of the open login", required = true) @RequestParam String state,
+            HttpServletRequest request) {
+        String browserBindingHash = ssoBrowserBindingCookie.readValue(request).map(hashingService::sha256).orElse(null);
+        WalletRequestResult result = loginMethodsWorkflow.startSameDeviceWallet(
+                state, TenantDomainFilter.getCurrentTenant(request), browserBindingHash);
+        return switch (result) {
+            case WalletRequestResult.Created(String authRequest, long expiresIn) ->
+                    ResponseEntity.ok(new WalletRequestResponse(authRequest, expiresIn));
+            case WalletRequestResult.LoginNotFound _ -> loginNotFound(request);
+            case WalletRequestResult.MethodNotOffered _ -> error(HttpStatus.CONFLICT, "method_not_offered",
+                    "Method not offered", "This login does not offer the wallet.", request);
+            case WalletRequestResult.BindingRejected _ -> bindingRejected(request);
+        };
+    }
+
+    private static ResponseEntity<Object> bindingRejected(HttpServletRequest request) {
+        return error(HttpStatus.FORBIDDEN, "browser_binding_rejected",
+                "Browser not bound to this login", "This login was not started in this browser.", request);
     }
 
     private static ResponseEntity<Object> loginNotFound(HttpServletRequest request) {

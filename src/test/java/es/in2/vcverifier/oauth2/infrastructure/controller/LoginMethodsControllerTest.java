@@ -5,12 +5,15 @@ import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.LoginMethods;
 import es.in2.vcverifier.oauth2.application.workflow.LoginMethodsWorkflow.WalletRequestResult;
 import es.in2.vcverifier.shared.config.TenantDomainFilter;
+import es.in2.vcverifier.sso.application.service.HashingService;
+import es.in2.vcverifier.sso.infrastructure.web.SsoBrowserBindingCookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -36,6 +39,12 @@ class LoginMethodsControllerTest {
 
     @Mock
     private LoginMethodsWorkflow loginMethodsWorkflow;
+
+    @Mock
+    private SsoBrowserBindingCookie ssoBrowserBindingCookie;
+
+    @Spy
+    private HashingService hashingService = new HashingService();
 
     @InjectMocks
     private LoginMethodsController controller;
@@ -100,6 +109,46 @@ class LoginMethodsControllerTest {
         ResponseEntity<Object> response = controller.wallet("s1", request);
 
         assertProblem(response, HttpStatus.CONFLICT, "method_not_offered", "Method not offered", WALLET_PATH);
+    }
+
+    @Test
+    void walletSameDevice_boundBrowser_returnsTheSameDeviceRequestAndHashesTheCookie() {
+        String hash = hashingService.sha256("cookie-value");
+        when(ssoBrowserBindingCookie.readValue(request)).thenReturn(Optional.of("cookie-value"));
+        when(loginMethodsWorkflow.startSameDeviceWallet("s1", TENANT, hash))
+                .thenReturn(new WalletRequestResult.Created("openid4vp://same-device", 95));
+
+        ResponseEntity<Object> response = controller.walletSameDevice("s1", request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody())
+                .isEqualTo(new LoginMethodsController.WalletRequestResponse("openid4vp://same-device", 95));
+    }
+
+    @Test
+    void walletSameDevice_withoutTheBindingCookie_isForbidden() {
+        when(ssoBrowserBindingCookie.readValue(request)).thenReturn(Optional.empty());
+        when(loginMethodsWorkflow.startSameDeviceWallet("s1", TENANT, null))
+                .thenReturn(new WalletRequestResult.BindingRejected());
+        when(request.getRequestURI()).thenReturn(WALLET_PATH + "/same-device");
+
+        ResponseEntity<Object> response = controller.walletSameDevice("s1", request);
+
+        assertProblem(response, HttpStatus.FORBIDDEN, "browser_binding_rejected", "Browser not bound to this login",
+                WALLET_PATH + "/same-device");
+    }
+
+    @Test
+    void walletSameDevice_unknownLoginAndMethodNotOffered_areMappedLikeTheQrEndpoint() {
+        when(ssoBrowserBindingCookie.readValue(request)).thenReturn(Optional.empty());
+        when(loginMethodsWorkflow.startSameDeviceWallet("gone", TENANT, null)).thenReturn(new WalletRequestResult.LoginNotFound());
+        when(loginMethodsWorkflow.startSameDeviceWallet("x509", TENANT, null)).thenReturn(new WalletRequestResult.MethodNotOffered());
+        when(request.getRequestURI()).thenReturn(WALLET_PATH + "/same-device");
+
+        assertProblem(controller.walletSameDevice("gone", request), HttpStatus.NOT_FOUND, "login_not_found",
+                "Login not found", WALLET_PATH + "/same-device");
+        assertProblem(controller.walletSameDevice("x509", request), HttpStatus.CONFLICT, "method_not_offered",
+                "Method not offered", WALLET_PATH + "/same-device");
     }
 
     @Test

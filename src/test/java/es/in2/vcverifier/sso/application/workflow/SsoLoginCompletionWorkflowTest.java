@@ -200,6 +200,83 @@ class SsoLoginCompletionWorkflowTest {
                 .endsWith("&state=st&iss=" + ENCODED_BASE_URL);
     }
 
+    // ---- same-device (OID4VP 1.0 section 8.2): the handle is the response_code ----
+
+    @Test
+    void resolveSameDeviceRedirect_boundLogin_parksLoginAndReturnsCloseUrlWithResponseCode() {
+        when(tenantSsoConfigPort.getByTenant(TENANT)).thenReturn(Optional.of(config(true)));
+
+        String url = workflow.resolveSameDeviceRedirect(TENANT, result("bind-hash", BASE_URL), () -> "holder-sub", "corr");
+
+        assertThat(url).startsWith(BASE_URL + "/api/login/complete?response_code=").doesNotContain("code=" + CODE);
+        String responseCode = url.substring(url.indexOf("response_code=") + "response_code=".length());
+        // >= 128 bits of CSPRNG output, base64url (32 bytes = 43 chars) and only its hash is stored
+        assertThat(responseCode).matches("[A-Za-z0-9_-]{43}");
+        assertThat(cache.getIfPresent(responseCode)).isNull();
+        assertThat(cache.getIfPresent(hashingService.sha256(responseCode)).ssoEligible()).isTrue();
+    }
+
+    @Test
+    void resolveSameDeviceRedirect_eachLoginGetsADifferentResponseCode() {
+        when(tenantSsoConfigPort.getByTenant(TENANT)).thenReturn(Optional.of(config(true)));
+
+        String first = workflow.resolveSameDeviceRedirect(TENANT, result("bind-hash", BASE_URL), () -> "s", "c");
+        String second = workflow.resolveSameDeviceRedirect(TENANT, result("bind-hash", BASE_URL), () -> "s", "c");
+
+        assertThat(first).isNotEqualTo(second);
+    }
+
+    @Test
+    void resolveSameDeviceRedirect_unboundLogin_failsClosedAndRevokesTheCode() {
+        AuthResponseResult unbound = result(null, BASE_URL);
+        assertThatThrownBy(() -> workflow.resolveSameDeviceRedirect(TENANT, unbound, () -> "s", "corr"))
+                .isInstanceOf(LoginCompletionUnavailableException.class);
+
+        verify(authorizationResponseProcessorService).revokeAuthorizationCode(CODE);
+        assertAudited(SsoLoginCompletionWorkflow.REASON_LOGIN_COMPLETION_UNAVAILABLE);
+    }
+
+    @Test
+    void resolveSameDeviceRedirect_responseCodeIsSingleUseAndNeedsTheBinding() {
+        when(tenantSsoConfigPort.getByTenant(TENANT)).thenReturn(Optional.of(config(true)));
+        String url = workflow.resolveSameDeviceRedirect(TENANT,
+                result(hashingService.sha256(BINDING_VALUE), BASE_URL), () -> "holder-sub", "corr");
+        String responseCode = url.substring(url.indexOf("response_code=") + "response_code=".length());
+
+        assertThat(workflow.complete(responseCode, BINDING_VALUE, TENANT))
+                .isInstanceOf(SsoLoginCompletionWorkflow.Outcome.Completed.class);
+        assertThat(workflow.complete(responseCode, BINDING_VALUE, TENANT))
+                .isInstanceOf(SsoLoginCompletionWorkflow.Outcome.Unknown.class);
+    }
+
+    @Test
+    void resolveSameDeviceErrorRedirect_boundLogin_parksTheRpErrorUrlWithoutCodeOrSso() {
+        String rpError = "https://rp.example.com/cb?error=access_denied&state=st";
+        AuthResponseResult errorResult = new AuthResponseResult(null, rpError, "https://rp.example.com/cb", "st",
+                "client-a", null, hashingService.sha256(BINDING_VALUE), BASE_URL);
+
+        String url = workflow.resolveSameDeviceErrorRedirect(TENANT, errorResult, "corr");
+
+        assertThat(url).startsWith(BASE_URL + "/api/login/complete?response_code=");
+        String responseCode = url.substring(url.indexOf("response_code=") + "response_code=".length());
+        PendingSsoLogin parked = cache.getIfPresent(hashingService.sha256(responseCode));
+        assertThat(parked.redirectUrl()).isEqualTo(rpError);
+        assertThat(parked.ssoEligible()).isFalse();
+        assertThat(parked.authorizationCode()).isNull();
+        // Only the browser of the login follows it to the RP
+        assertThat(workflow.complete(responseCode, "another-browser", TENANT))
+                .isInstanceOf(SsoLoginCompletionWorkflow.Outcome.Rejected.class);
+    }
+
+    @Test
+    void resolveSameDeviceErrorRedirect_unboundLogin_failsClosed() {
+        AuthResponseResult errorResult = new AuthResponseResult(null, "https://rp.example.com/cb?error=access_denied",
+                "https://rp.example.com/cb", "st", "client-a", null, null, BASE_URL);
+
+        assertThatThrownBy(() -> workflow.resolveSameDeviceErrorRedirect(TENANT, errorResult, "corr"))
+                .isInstanceOf(LoginCompletionUnavailableException.class);
+    }
+
     private void assertAudited(String reason) {
         ArgumentCaptor<SsoAuditEvent> event = ArgumentCaptor.forClass(SsoAuditEvent.class);
         verify(ssoAuditPort).publish(event.capture());

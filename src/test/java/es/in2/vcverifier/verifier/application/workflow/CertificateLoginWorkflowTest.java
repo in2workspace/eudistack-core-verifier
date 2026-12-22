@@ -44,6 +44,7 @@ import static es.in2.vcverifier.shared.domain.util.Constants.AUDIT_CORRELATION_I
 import static es.in2.vcverifier.shared.domain.util.Constants.AUTHORIZE_TENANT;
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
 import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_METHODS;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -139,6 +140,30 @@ class CertificateLoginWorkflowTest {
     @Test
     void login_expiredLogin_isLoginNotFound() {
         givenOpenLogin(Map.of(EXPIRATION, NOW.getEpochSecond()));
+
+        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
+        verifyNoInteractions(certificateTrustValidationPort);
+    }
+
+    @Test
+    void login_qrExpiredWhileTheMethodSelectionLasts_isStillOpen() {
+        // The wallet request expired, but the person may still change to the certificate (PRD EUD-296 AC-17)
+        givenOpenLogin(Map.of(EXPIRATION, NOW.minusSeconds(1).getEpochSecond(),
+                LOGIN_RENEWABLE_UNTIL, NOW.plusSeconds(120).getEpochSecond()));
+        givenCertificate(new CertificateTrust.Trusted(AssuranceLevel.HIGH, List.of("hwk")), IDENTITY);
+        AuthResponseResult issued = mock(AuthResponseResult.class);
+        when(authorizationResponseProcessorService.issueCodeForCertificateLogin(eq(STATE), eq(TENANT), any()))
+                .thenReturn(Optional.of(issued));
+        when(ssoLoginCompletionWorkflow.resolveBrowserRedirect(eq(TENANT), eq(issued), any(), anyString()))
+                .thenReturn("https://portal.example.com/callback?code=c&state=s-1");
+
+        assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isInstanceOf(Outcome.Completed.class);
+    }
+
+    @Test
+    void login_qrAndMethodSelectionBothExpired_isLoginNotFound() {
+        givenOpenLogin(Map.of(EXPIRATION, NOW.minusSeconds(1).getEpochSecond(),
+                LOGIN_RENEWABLE_UNTIL, NOW.getEpochSecond()));
 
         assertThat(workflow.login(STATE, TENANT, HEADER, CHAIN)).isEqualTo(rejected(CertificateLoginReason.LOGIN_NOT_FOUND));
         verifyNoInteractions(certificateTrustValidationPort);
