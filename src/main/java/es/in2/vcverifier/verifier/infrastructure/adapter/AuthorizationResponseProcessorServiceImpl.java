@@ -622,7 +622,8 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
     /**
      * Validates revocation status for SD-JWT credentials using Token Status List.
      * SD-JWT credentials embed status as: { "status": { "status_list": { "uri": "...", "idx": N } } }
-     * Non-blocking: if the status list endpoint is unreachable, log a warning and proceed.
+     * Fail-closed: if the status list is unreachable, is not signed by the issuer of the attestation
+     * (EUD-401) or its status cannot be read, the exception propagates and the credential is rejected.
      */
     @SuppressWarnings("unchecked")
     private void validateSdJwtRevocationStatus(Map<String, Object> resolvedClaims) {
@@ -661,7 +662,9 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
         }
 
         // SEC-S2: Fail-closed — if revocation status cannot be determined, reject the credential.
-        boolean revoked = verifier.isRevoked(uri, idx, "revocation");
+        // EUD-401: the list must be signed by the issuer of the attestation (its iss).
+        String attestationIssuer = resolvedClaims.get("iss") instanceof String iss ? iss : null;
+        boolean revoked = verifier.isRevoked(uri, idx, "revocation", attestationIssuer);
         if (revoked) {
             throw new CredentialRevokedException("SD-JWT credential is revoked (Token Status List uri=" + uri + ", idx=" + idx + ")");
         }

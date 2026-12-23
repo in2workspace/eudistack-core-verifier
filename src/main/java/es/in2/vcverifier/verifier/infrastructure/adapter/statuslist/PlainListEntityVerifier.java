@@ -26,7 +26,8 @@ public class PlainListEntityVerifier implements CredentialStatusVerifier {
     }
 
     @Override
-    public boolean isRevoked(String statusListUrl, String statusIndex, String expectedPurpose) {
+    public boolean isRevoked(String statusListUrl, String statusIndex, String expectedPurpose,
+                             String attestationIssuer) {
         log.warn("PlainListEntity revocation check skipped (DOME legacy sunset). "
                         + "Accepting credential as not revoked. URL={}, index={}, purpose={}",
                 statusListUrl, statusIndex, expectedPurpose);
