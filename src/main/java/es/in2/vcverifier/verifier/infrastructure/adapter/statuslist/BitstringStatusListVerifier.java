@@ -161,6 +161,9 @@ public class BitstringStatusListVerifier implements CredentialStatusVerifier {
 
         try {
             certificateValidationService.extractAndVerifyCertificate(jwtString, vcHeader, attestationIssuer);
+        } catch (FailedCommunicationException e) {
+            // Completing the chain (AIA) could not reach a server: the list is unavailable, not forged.
+            throw e;
         } catch (RuntimeException e) {
             throw new StatusListCredentialException(
                     "Status List Credential is not signed by the issuer of the attestation: " + e.getMessage(), e);

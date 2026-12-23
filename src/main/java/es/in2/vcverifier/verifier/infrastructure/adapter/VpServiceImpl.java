@@ -225,28 +225,23 @@ public class VpServiceImpl implements VpService {
                 .orElseThrow(() -> new CredentialException("Missing statusListCredential"));
         String statusListIndex = credential.field(rp.statusListIndexPath())
                 .orElseThrow(() -> new CredentialException("Missing statusListIndex"));
-        // EUD-401: the list must be signed by the issuer of the attestation.
-        String attestationIssuer = credential.field(credential.profile().issuerIdPath())
-                .orElseThrow(() -> new CredentialMappingException(
-                        "Missing issuer ID at profile path: " + credential.profile().issuerIdPath()));
 
+        // EUD-401: fail closed without a type. Trying each verifier in turn and skipping the ones
+        // that throw let a list of another holder, or an unreachable one, end in "not revoked".
         if (type == null) {
-            for (CredentialStatusVerifier verifier : credentialStatusVerifiers) {
-                try {
-                    return !verifier.isRevoked(statusListCredential, statusListIndex, purpose, attestationIssuer);
-                } catch (Exception e) {
-                    log.debug("Verifier {} couldn't handle credential status: {}",
-                            verifier.getClass().getSimpleName(), e.getMessage());
-                }
-            }
             throw new CredentialException(
-                    "No credential status verifier could handle status at: " + statusListCredential);
+                    "credentialStatus has no type: cannot choose a status list verifier");
         }
 
         CredentialStatusVerifier verifier = credentialStatusVerifiers.stream()
                 .filter(v -> v.supports(type))
                 .findFirst()
                 .orElseThrow(() -> new CredentialException("Unsupported credentialStatus.type: " + type));
+
+        // EUD-401: the list must be signed by the issuer of the attestation.
+        String attestationIssuer = credential.field(credential.profile().issuerIdPath())
+                .orElseThrow(() -> new CredentialMappingException(
+                        "Missing issuer ID at profile path: " + credential.profile().issuerIdPath()));
 
         log.info("Validating credential revocation with {} verifier", type);
         return !verifier.isRevoked(statusListCredential, statusListIndex, purpose, attestationIssuer);

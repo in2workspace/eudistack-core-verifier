@@ -271,6 +271,54 @@ class TokenStatusListVerifierParseAndFetchTest {
     }
 
     @Test
+    void parse_x5c_multiValuedRdnWithTheIssuerAsOrganizationName_isRejected() throws Exception {
+        // The holder is the organizationIdentifier, never another attribute of the same RDN
+        X509Certificate cert = selfSignedWithSubject(ecKeyPair,
+                "CN=status-list-issuer, O=" + HOLDER + "+OID.2.5.4.97=VATES-A87654321");
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))), cert);
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER));
+
+        assertTrue(ex.getMessage().contains("belongs to VATES-A87654321"));
+    }
+
+    @Test
+    void parse_x5c_multiValuedRdnWithTheIssuerAsOrganizationIdentifier_isAccepted() throws Exception {
+        X509Certificate cert = selfSignedWithSubject(ecKeyPair,
+                "CN=status-list-issuer, O=VATES-A87654321+OID.2.5.4.97=" + HOLDER);
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))), cert);
+
+        var data = verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER);
+
+        assertEquals(1, data.bitsPerEntry());
+    }
+
+    @Test
+    void parse_x5c_moreThanOneOrganizationIdentifier_isRejected() throws Exception {
+        X509Certificate cert = selfSignedWithSubject(ecKeyPair,
+                "CN=status-list-issuer, OID.2.5.4.97=" + HOLDER + ", OID.2.5.4.97=VATES-A87654321");
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))), cert);
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER));
+
+        assertTrue(ex.getMessage().contains("more than one organizationIdentifier"));
+    }
+
+    @Test
+    void parse_x5c_moreThanOneOrganizationIdentifierInOneRdn_isRejected() throws Exception {
+        X509Certificate cert = selfSignedWithSubject(ecKeyPair,
+                "CN=status-list-issuer, OID.2.5.4.97=" + HOLDER + "+OID.2.5.4.97=VATES-A87654321");
+        String jwt = signEcWithX5c(claims(null, Map.of("bits", 1, "lst", lst(new byte[]{0}))), cert);
+
+        var ex = assertThrows(StatusListCredentialException.class,
+                () -> verifier.parseTokenStatusList(jwt, ATTESTATION_ISSUER));
+
+        assertTrue(ex.getMessage().contains("more than one organizationIdentifier"));
+    }
+
+    @Test
     void parse_didIssuerOtherThanTheAttestationIssuer_isRejectedWithoutResolvingIt() throws Exception {
         String jwt = signEc(claims(DID, Map.of("bits", 1, "lst", lst(new byte[]{0}))));
 
@@ -507,9 +555,13 @@ class TokenStatusListVerifierParseAndFetchTest {
     }
 
     private static X509Certificate selfSigned(KeyPair pair, String organizationIdentifier) throws Exception {
-        X500Principal subject = new X500Principal(organizationIdentifier == null
+        return selfSignedWithSubject(pair, organizationIdentifier == null
                 ? "CN=status-list-issuer"
                 : "CN=status-list-issuer, O=Test, OID.2.5.4.97=" + organizationIdentifier);
+    }
+
+    private static X509Certificate selfSignedWithSubject(KeyPair pair, String distinguishedName) throws Exception {
+        X500Principal subject = new X500Principal(distinguishedName);
         ContentSigner signer = new JcaContentSignerBuilder("SHA256WithECDSA").setProvider("BC").build(pair.getPrivate());
         var builder = new JcaX509v3CertificateBuilder(subject, BigInteger.valueOf(System.nanoTime()),
                 new Date(System.currentTimeMillis() - 60_000), new Date(System.currentTimeMillis() + 3_600_000),

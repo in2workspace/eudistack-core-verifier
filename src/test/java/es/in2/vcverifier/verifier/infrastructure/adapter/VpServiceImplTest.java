@@ -472,6 +472,80 @@ class VpServiceImplTest {
         }
     }
 
+    // EUD-401: without credentialStatus.type no verifier is tried, so a list of another holder
+    // cannot end up accepted by a verifier that does not check it (PlainListEntity).
+    @Test
+    void verifyVerifiablePresentation_statusWithoutType_isRejectedWithoutTryingAnyVerifier() throws Exception {
+        String vpToken = "valid.vp.jwt";
+        String vcJwt = "valid.vc.jwt";
+
+        SignedJWT vpSignedJWT = mock(SignedJWT.class);
+        SignedJWT vcSignedJWT = mock(SignedJWT.class);
+        CredentialStatusVerifier plainListEntityVerifier = mock(CredentialStatusVerifier.class);
+        VpServiceImpl service = new VpServiceImpl(
+                jwtService, objectMapper, trustFrameworkService,
+                certificateValidationService, genericCredentialFactory,
+                credentialValidator, cryptographicBindingValidator,
+                List.of(bitstringStatusListVerifier, plainListEntityVerifier)
+        );
+
+        try (MockedStatic<SignedJWT> mocked = mockStatic(SignedJWT.class)) {
+            mocked.when(() -> SignedJWT.parse(vpToken)).thenReturn(vpSignedJWT);
+            mocked.when(() -> SignedJWT.parse(vcJwt)).thenReturn(vcSignedJWT);
+
+            JWTClaimsSet vpClaims = mock(JWTClaimsSet.class);
+            when(vpSignedJWT.getJWTClaimsSet()).thenReturn(vpClaims);
+            when(vpClaims.getClaim("vp")).thenReturn(Map.of("verifiableCredential", List.of(vcJwt)));
+
+            Payload payload = mock(Payload.class);
+            when(jwtService.extractPayloadFromSignedJWT(vcSignedJWT)).thenReturn(payload);
+
+            GenericCredential credential = buildGenericCredentialWithRevocation(
+                    Instant.now().minus(1, ChronoUnit.MINUTES),
+                    Instant.now().plus(5, ChronoUnit.MINUTES),
+                    "VATES-FOO", null, null);
+            when(genericCredentialFactory.create(payload)).thenReturn(credential);
+
+            assertThrows(CredentialException.class,
+                    () -> service.verifyVerifiablePresentation(vpToken));
+            verifyNoInteractions(bitstringStatusListVerifier, plainListEntityVerifier);
+            verifyNoInteractions(trustFrameworkService);
+        }
+    }
+
+    // EUD-401: with a status reference and no issuer there is no holder to bind the list to.
+    @Test
+    void verifyVerifiablePresentation_statusWithoutAttestationIssuer_throwsCredentialMappingException() throws Exception {
+        String vpToken = "valid.vp.jwt";
+        String vcJwt = "valid.vc.jwt";
+
+        SignedJWT vpSignedJWT = mock(SignedJWT.class);
+        SignedJWT vcSignedJWT = mock(SignedJWT.class);
+
+        try (MockedStatic<SignedJWT> mocked = mockStatic(SignedJWT.class)) {
+            mocked.when(() -> SignedJWT.parse(vpToken)).thenReturn(vpSignedJWT);
+            mocked.when(() -> SignedJWT.parse(vcJwt)).thenReturn(vcSignedJWT);
+
+            JWTClaimsSet vpClaims = mock(JWTClaimsSet.class);
+            when(vpSignedJWT.getJWTClaimsSet()).thenReturn(vpClaims);
+            when(vpClaims.getClaim("vp")).thenReturn(Map.of("verifiableCredential", List.of(vcJwt)));
+
+            Payload payload = mock(Payload.class);
+            when(jwtService.extractPayloadFromSignedJWT(vcSignedJWT)).thenReturn(payload);
+
+            GenericCredential credential = buildGenericCredentialWithRevocation(
+                    Instant.now().minus(1, ChronoUnit.MINUTES),
+                    Instant.now().plus(5, ChronoUnit.MINUTES),
+                    null, null);
+            when(genericCredentialFactory.create(payload)).thenReturn(credential);
+            when(bitstringStatusListVerifier.supports("BitstringStatusListEntry")).thenReturn(true);
+
+            assertThrows(CredentialMappingException.class,
+                    () -> vpServiceImpl.verifyVerifiablePresentation(vpToken));
+            verify(bitstringStatusListVerifier, never()).isRevoked(any(), any(), any(), any());
+        }
+    }
+
     // --- Cryptographic binding tests ---
 
     @Test
@@ -1042,6 +1116,17 @@ class VpServiceImplTest {
     private GenericCredential buildGenericCredentialWithRevocation(
             Instant validFrom, Instant validUntil,
             String issuerOrgId, String mandatorOrgIdPath) {
+        return buildGenericCredentialWithRevocation(
+                validFrom, validUntil, issuerOrgId, mandatorOrgIdPath, "BitstringStatusListEntry");
+    }
+
+    /**
+     * Builds a GenericCredential with revocation status configured. A null {@code issuerOrgId}
+     * leaves the credential without issuer; a null {@code statusType} leaves its status without type.
+     */
+    private GenericCredential buildGenericCredentialWithRevocation(
+            Instant validFrom, Instant validUntil,
+            String issuerOrgId, String mandatorOrgIdPath, String statusType) {
 
         RevocationPaths revocationPaths = new RevocationPaths(
                 "credentialStatus.id",
@@ -1059,9 +1144,11 @@ class VpServiceImplTest {
         root.put("validFrom", validFrom.toString());
         root.put("validUntil", validUntil.toString());
 
-        ObjectNode issuerNode = MAPPER.createObjectNode();
-        issuerNode.put("organizationIdentifier", issuerOrgId != null ? issuerOrgId : "");
-        root.set("issuer", issuerNode);
+        if (issuerOrgId != null) {
+            ObjectNode issuerNode = MAPPER.createObjectNode();
+            issuerNode.put("organizationIdentifier", issuerOrgId);
+            root.set("issuer", issuerNode);
+        }
 
         ObjectNode mandator = MAPPER.createObjectNode();
         mandator.put("organizationIdentifier", "VATIT-1234");
@@ -1073,7 +1160,9 @@ class VpServiceImplTest {
 
         ObjectNode statusNode = MAPPER.createObjectNode();
         statusNode.put("id", "urn:uuid:status-1");
-        statusNode.put("type", "BitstringStatusListEntry");
+        if (statusType != null) {
+            statusNode.put("type", statusType);
+        }
         statusNode.put("statusPurpose", "revocation");
         statusNode.put("statusListCredential", "https://status-list.example.com/status/1");
         statusNode.put("statusListIndex", "42");

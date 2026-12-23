@@ -15,8 +15,9 @@ import es.in2.vcverifier.verifier.domain.model.TokenStatusListData;
 import es.in2.vcverifier.verifier.domain.service.CredentialStatusVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1String;
-import org.bouncycastle.asn1.x500.RDN;
+import org.bouncycastle.asn1.x500.AttributeTypeAndValue;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.springframework.stereotype.Component;
@@ -36,7 +37,9 @@ import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
@@ -205,17 +208,29 @@ public class TokenStatusListVerifier implements CredentialStatusVerifier {
         if (!Objects.equals(expected, holder)) {
             throw new StatusListCredentialException(
                     "Token Status List is not signed by the issuer of the attestation: its certificate (x5c) "
-                            + (holder == null ? "has no organizationIdentifier" : "belongs to " + holder));
+                            + "belongs to " + holder);
         }
     }
 
+    /**
+     * The holder of the certificate: the one {@code organizationIdentifier} (OID 2.5.4.97) of its
+     * subject. Every attribute of every RDN is read, so a multi-valued RDN
+     * ({@code O=X+organizationIdentifier=Y}) cannot hand over another attribute; a subject with
+     * none, or with more than one, has no holder to bind the list to.
+     */
     private static String organizationIdentifier(X509Certificate certificate) {
         X500Name subject = X500Name.getInstance(certificate.getSubjectX500Principal().getEncoded());
-        RDN[] rdns = subject.getRDNs(BCStyle.ORGANIZATION_IDENTIFIER);
-        if (rdns.length == 0) {
-            return null;
+        List<ASN1Encodable> values = Arrays.stream(subject.getRDNs())
+                .flatMap(rdn -> Arrays.stream(rdn.getTypesAndValues()))
+                .filter(typeAndValue -> BCStyle.ORGANIZATION_IDENTIFIER.equals(typeAndValue.getType()))
+                .map(AttributeTypeAndValue::getValue)
+                .toList();
+        if (values.size() != 1) {
+            throw new StatusListCredentialException(
+                    "Token Status List is not signed by the issuer of the attestation: its certificate (x5c) has "
+                            + (values.isEmpty() ? "no organizationIdentifier" : "more than one organizationIdentifier"));
         }
-        var value = rdns[0].getFirst().getValue();
+        ASN1Encodable value = values.get(0);
         return value instanceof ASN1String text ? text.getString() : value.toString();
     }
 
