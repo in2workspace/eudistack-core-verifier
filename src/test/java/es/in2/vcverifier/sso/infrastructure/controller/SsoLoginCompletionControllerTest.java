@@ -56,7 +56,7 @@ class SsoLoginCompletionControllerTest {
                 .thenReturn(new SsoLoginCompletionWorkflow.Outcome.Completed(pending()));
 
         // When
-        controller.complete("h", request, response);
+        controller.complete("h", null, request, response);
 
         // Then: same principal map as the pre-EUD-252 establishment path
         ArgumentCaptor<Authentication> auth = ArgumentCaptor.forClass(Authentication.class);
@@ -72,6 +72,30 @@ class SsoLoginCompletionControllerTest {
     }
 
     @Test
+    void complete_responseCodeOfTheSameDeviceReturn_isTreatedAsTheOneTimeHandle() throws Exception {
+        when(bindingCookie.readValue(request)).thenReturn(Optional.of("bv"));
+        when(workflow.complete("the-response-code", "bv", "tenant-a"))
+                .thenReturn(new SsoLoginCompletionWorkflow.Outcome.Completed(pending()));
+
+        controller.complete(null, "the-response-code", request, response);
+
+        assertThat(response.getRedirectedUrl()).isEqualTo(RP_URL);
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+    }
+
+    @Test
+    void complete_responseCodeWithoutBindingCookie_isRejectedAndRedirectsToTheRpError() throws Exception {
+        when(bindingCookie.readValue(request)).thenReturn(Optional.empty());
+        when(workflow.complete("the-response-code", null, "tenant-a"))
+                .thenReturn(new SsoLoginCompletionWorkflow.Outcome.Rejected("https://rp.example.com/cb?error=access_denied"));
+
+        controller.complete(null, "the-response-code", request, response);
+
+        assertThat(response.getRedirectedUrl()).isEqualTo("https://rp.example.com/cb?error=access_denied");
+        verify(ssoSessionHandler, never()).onAuthenticationSuccess(any(), any(), any());
+    }
+
+    @Test
     void complete_establishmentThrows_stillRedirectsToRp() throws Exception {
         // Given: fail-open — SSO establishment failure must not block the verified login
         when(bindingCookie.readValue(request)).thenReturn(Optional.of("bv"));
@@ -81,7 +105,7 @@ class SsoLoginCompletionControllerTest {
                 .when(ssoSessionHandler).onAuthenticationSuccess(any(), any(), any());
 
         // When
-        controller.complete("h", request, response);
+        controller.complete("h", null, request, response);
 
         // Then
         assertThat(response.getRedirectedUrl()).isEqualTo(RP_URL);
@@ -96,7 +120,7 @@ class SsoLoginCompletionControllerTest {
                         "https://rp.example.com/cb?error=access_denied&state=st"));
 
         // When
-        controller.complete("h", request, response);
+        controller.complete("h", null, request, response);
 
         // Then
         verify(ssoSessionHandler, never()).onAuthenticationSuccess(any(), any(), any());
@@ -111,7 +135,7 @@ class SsoLoginCompletionControllerTest {
         when(workflow.complete("h", "bv", "tenant-a")).thenReturn(new SsoLoginCompletionWorkflow.Outcome.Unknown());
 
         // When
-        controller.complete("h", request, response);
+        controller.complete("h", null, request, response);
 
         // Then
         assertThat(response.getStatus()).isEqualTo(400);
@@ -128,7 +152,7 @@ class SsoLoginCompletionControllerTest {
                         "https://rp.example.com/cb", "st", "hash", "c", false, "https://verifier.example.com")));
 
         // When
-        controller.complete("h", request, response);
+        controller.complete("h", null, request, response);
 
         // Then
         verify(ssoSessionHandler, never()).onAuthenticationSuccess(any(), any(), any());

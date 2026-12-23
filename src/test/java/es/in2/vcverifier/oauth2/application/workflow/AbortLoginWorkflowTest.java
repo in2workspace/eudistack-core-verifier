@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
 import static es.in2.vcverifier.shared.domain.util.Constants.EXPIRATION;
+import static es.in2.vcverifier.shared.domain.util.Constants.LOGIN_RENEWABLE_UNTIL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
@@ -97,6 +98,30 @@ class AbortLoginWorkflowTest {
                 Map.of(EXPIRATION, Instant.now().plusSeconds(2).getEpochSecond()));
 
         assertThat(workflow.abort("state-1")).isPresent();
+    }
+
+    @Test
+    void abort_qrExpiredWhileTheMethodSelectionLasts_isStillALoginInProgress() {
+        // The person may still ask for a new QR or change method (PRD EUD-296 AC-17): only its browser cancels it
+        cacheLogin("state-1", "https://rp.example.com/cb", Map.of(
+                EXPIRATION, Instant.now().minusSeconds(1).getEpochSecond(),
+                LOGIN_RENEWABLE_UNTIL, Instant.now().plusSeconds(120).getEpochSecond(),
+                BROWSER_BINDING_HASH, "binding-hash"));
+
+        assertThat(workflow.abort("state-1", "another-hash")).isEmpty();
+        assertThat(cache.getIfPresent("state-1")).isNotNull();
+        assertThat(workflow.abort("state-1", "binding-hash")).get().asString()
+                .contains("error_description=login_cancelled");
+    }
+
+    @Test
+    void abort_qrAndMethodSelectionBothExpired_isATimeout() {
+        cacheLogin("state-1", "https://rp.example.com/cb", Map.of(
+                EXPIRATION, Instant.now().minusSeconds(1).getEpochSecond(),
+                LOGIN_RENEWABLE_UNTIL, Instant.now().minusSeconds(1).getEpochSecond(),
+                BROWSER_BINDING_HASH, "binding-hash"));
+
+        assertThat(workflow.abort("state-1")).get().asString().contains("error_description=login_timeout");
     }
 
     @Test

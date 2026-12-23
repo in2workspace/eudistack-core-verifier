@@ -126,7 +126,7 @@ public class BackendConfig {
     }
 
     public long getLoginTimeoutSeconds() {
-        return properties.loginTimeoutSeconds() != null ? properties.loginTimeoutSeconds() : 120L;
+        return properties.loginTimeoutSeconds() != null ? properties.loginTimeoutSeconds() : 300L;
     }
 
     public long getLoginSelectionTimeoutSeconds() {

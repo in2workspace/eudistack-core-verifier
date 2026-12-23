@@ -2,6 +2,7 @@ package es.in2.vcverifier.oauth2.application.workflow;
 
 import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.shared.domain.util.AuthorizationResponseUri;
+import es.in2.vcverifier.shared.domain.util.LoginLifetime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 
 import static es.in2.vcverifier.shared.domain.util.Constants.BROWSER_BINDING_HASH;
@@ -93,10 +95,16 @@ public class AbortLoginWorkflow {
                 browserBindingHash.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * A login whose QR expired while the method selection lasts is still open (PRD EUD-296 AC-17): only its
+     * browser may abort it, as a cancellation.
+     */
     private boolean hasExpired(OAuth2AuthorizationRequest authorizationRequest) {
-        if (!(authorizationRequest.getAdditionalParameters().get(EXPIRATION) instanceof Number expiration)) {
+        Map<String, Object> parameters = authorizationRequest.getAdditionalParameters();
+        if (!(parameters.get(EXPIRATION) instanceof Number)) {
             return false;
         }
-        return Instant.now().getEpochSecond() >= expiration.longValue() - EXPIRATION_MARGIN_SECONDS;
+        return !LoginLifetime.isOpenForMethodChoice(parameters,
+                Instant.now().getEpochSecond() + EXPIRATION_MARGIN_SECONDS);
     }
 }

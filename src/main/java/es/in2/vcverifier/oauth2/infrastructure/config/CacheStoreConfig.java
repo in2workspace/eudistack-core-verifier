@@ -4,6 +4,7 @@ import es.in2.vcverifier.shared.config.CacheStore;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationCodeData;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationRequestJWT;
 import es.in2.vcverifier.oauth2.domain.model.RefreshTokenDataCache;
+import es.in2.vcverifier.oauth2.domain.model.SameDeviceLogin;
 import es.in2.vcverifier.shared.config.BackendConfig;
 import es.in2.vcverifier.sso.domain.model.PendingSsoLogin;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,15 @@ public class CacheStoreConfig {
 
     @Bean
     public CacheStore<AuthorizationRequestJWT> cacheStoreForAuthorizationRequestJWT() {
+        return new CacheStore<>(
+                backendConfig.getLoginTimeoutSeconds(),
+                TimeUnit.SECONDS);
+    }
+
+    // OID4VP same-device return: random wallet-facing state -> login state. TTL = login timeout, so an alias
+    // never outlives the request object that carries it.
+    @Bean
+    public CacheStore<SameDeviceLogin> cacheStoreForSameDeviceLogin() {
         return new CacheStore<>(
                 backendConfig.getLoginTimeoutSeconds(),
                 TimeUnit.SECONDS);

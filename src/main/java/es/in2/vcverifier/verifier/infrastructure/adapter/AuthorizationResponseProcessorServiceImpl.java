@@ -10,6 +10,7 @@ import es.in2.vcverifier.shared.domain.exception.JWTClaimMissingException;
 import es.in2.vcverifier.shared.domain.exception.JWTParsingException;
 import es.in2.vcverifier.shared.domain.exception.JWTVerificationException;
 import es.in2.vcverifier.shared.domain.util.AuthorizationResponseUri;
+import es.in2.vcverifier.shared.domain.util.LoginLifetime;
 import es.in2.vcverifier.oauth2.domain.exception.LevelNotMetException;
 import es.in2.vcverifier.oauth2.domain.exception.LoginTimeoutException;
 import es.in2.vcverifier.oauth2.domain.model.AuthorizationCodeData;
@@ -79,6 +80,8 @@ import static org.springframework.security.oauth2.core.oidc.IdTokenClaimNames.NO
 @Service
 @RequiredArgsConstructor
 public class AuthorizationResponseProcessorServiceImpl implements AuthorizationResponseProcessorService {
+
+    private static final String WALLET_ERROR_DESCRIPTION = "the wallet did not complete the presentation";
 
     private final CacheStore<OAuth2AuthorizationRequest> cacheStoreForOAuth2AuthorizationRequest;
     private final CacheStore<AuthorizationCodeData> cacheStoreForAuthorizationCodeData;
@@ -331,8 +334,8 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
         }
         Map<String, Object> parameters = login.getAdditionalParameters();
         if (!Objects.equals(parameters.get(AUTHORIZE_TENANT), tenant)
-                || !(parameters.get(EXPIRATION) instanceof Number expiration)
-                || Instant.now().getEpochSecond() >= expiration.longValue()) {
+                // Still open after its QR expired, while the method selection lasts (PRD EUD-296 AC-17)
+                || !LoginLifetime.isOpenForMethodChoice(parameters, Instant.now().getEpochSecond())) {
             log.warn("event=certificate_login_not_open clientId={}", sanitize(login.getClientId()));
             return Optional.empty();
         }
@@ -406,6 +409,25 @@ public class AuthorizationResponseProcessorServiceImpl implements AuthorizationR
                 reused, issuer, correlationId, SessionOrigin.SSO_REUSE));
         log.info("SSO reuse: authorization code issued directly, method={}", reused.method().value());
         return issuedCode.redirectUrl();
+    }
+
+    @Override
+    public AuthResponseResult handleWalletError(String state, String walletError, String tenant) {
+        OAuth2AuthorizationRequest login = consumeCachedRequest(state, tenant);
+        checkLoginNotExpired(state, login);
+        String error = WalletErrorCodes.normalize(walletError).orElse(OAuth2ErrorCodes.ACCESS_DENIED);
+        log.info("event=wallet_error_response clientId={} error={}", sanitize(login.getClientId()), sanitize(error));
+        Object browserBindingHash = login.getAdditionalParameters().get(BROWSER_BINDING_HASH);
+        return new AuthResponseResult(
+                null,
+                AuthorizationResponseUri.error(login.getRedirectUri(), error, WALLET_ERROR_DESCRIPTION, state,
+                        login.getAuthorizationUri()),
+                login.getRedirectUri(),
+                state,
+                login.getClientId(),
+                null,
+                browserBindingHash instanceof String hash ? hash : null,
+                login.getAuthorizationUri());
     }
 
     @Override
